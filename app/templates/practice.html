@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Daily Test{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Daily practice test</h1>
+  <p class="lead">Ten questions balanced across topics. Answers are checked by the server after you submit. Capitalization and punctuation don't matter; missing accents are accepted with a reminder.</p>
+</div>
+
+<div id="score" class="score-banner" hidden></div>
+
+<form id="test-form" novalidate>
+  <div id="questions" aria-live="polite">
+    <p class="loading">Loading today's questions…</p>
+  </div>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary" id="submit-btn" disabled>Submit answers</button>
+    <button type="button" class="btn btn-secondary" id="new-test-btn">Get a new set</button>
+  </div>
+  <p id="form-message" class="form-message" role="alert"></p>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/practice.js') }}"></script>{% endblock %}

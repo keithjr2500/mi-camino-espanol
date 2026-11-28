@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Progress{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Progress</h1>
+  <p class="lead">Accuracy for each lesson, calculated from every saved attempt. The dark line marks the 80% target.</p>
+</div>
+<div id="overall" aria-live="polite"><p class="loading">Calculating progress…</p></div>
+<div id="progress-list" class="progress-list"></div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/progress.js') }}"></script>{% endblock %}

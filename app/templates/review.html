@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Review{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Review incorrect answers</h1>
+  <p class="lead">Questions you missed, newest first. Try each one again — a new attempt is saved and counts toward your progress.</p>
+</div>
+<div id="review-list" aria-live="polite">
+  <p class="loading">Loading missed questions…</p>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/review.js') }}"></script>{% endblock %}

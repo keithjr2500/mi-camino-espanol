@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<section class="hero">
+  <div>
+    <p class="eyebrow">¡Bienvenido!</p>
+    <h1>Your path to Spanish, one step at a time.</h1>
+    <p class="lead">Study A1–A2 topics, practice with flashcards, take a daily 10-question test and track your accuracy against an 80% goal.</p>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="{{ url_for('pages.practice') }}">Start today's test</a>
+      <a class="btn btn-secondary" href="{{ url_for('pages.flashcards') }}">Study flashcards</a>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="stats-heading">
+  <h2 id="stats-heading" class="visually-hidden">Summary</h2>
+  <div id="stats" class="stats-grid" aria-live="polite">
+    <p class="loading">Loading your progress…</p>
+  </div>
+</section>
+
+<section aria-labelledby="topics-heading">
+  <div class="section-heading">
+    <h2 id="topics-heading">Learning topics</h2>
+    <a href="{{ url_for('pages.progress') }}">View detailed progress →</a>
+  </div>
+  <div id="topics" class="card-grid" aria-live="polite">
+    <p class="loading">Loading topics…</p>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>{% endblock %}

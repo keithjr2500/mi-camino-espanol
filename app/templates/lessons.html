@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Lessons{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Lessons</h1>
+  <p class="lead">Twelve A1–A2 topics. Open a lesson to preview its vocabulary, then study it with flashcards or practice it.</p>
+</div>
+<div id="lessons" class="lesson-list" aria-live="polite">
+  <p class="loading">Loading lessons…</p>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/lessons.js') }}"></script>{% endblock %}

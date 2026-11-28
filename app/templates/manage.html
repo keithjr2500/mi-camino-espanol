@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Manage Content{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Manage content</h1>
+  <p class="lead">Create, edit and delete lessons, vocabulary and questions. Every action calls the JSON API and is saved in PostgreSQL.</p>
+</div>
+
+<div class="tabs" role="tablist">
+  <button type="button" role="tab" class="tab active" data-tab="lessons" aria-selected="true">Lessons</button>
+  <button type="button" role="tab" class="tab" data-tab="vocabulary" aria-selected="false">Vocabulary</button>
+  <button type="button" role="tab" class="tab" data-tab="questions" aria-selected="false">Questions</button>
+</div>
+
+<p id="manage-message" class="form-message" role="status"></p>
+
+<!-- Lessons -->
+<section class="tab-panel" id="panel-lessons">
+  <form id="lesson-form" class="panel-form" novalidate>
+    <h2 class="form-title">Add a lesson</h2>
+    <input type="hidden" name="id">
+    <div class="form-grid">
+      <label>Title <input name="title" required maxlength="120"></label>
+      <label>Level
+        <select name="level" required><option value="A1">A1</option><option value="A2">A2</option></select>
+      </label>
+      <label>Display order <input name="position" type="number" min="0" value="0"></label>
+      <label class="span-all">Description <textarea name="description" rows="2" maxlength="2000"></textarea></label>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">Save lesson</button>
+      <button type="button" class="btn btn-secondary cancel-edit" hidden>Cancel edit</button>
+    </div>
+  </form>
+  <div class="table-wrap"><table class="data-table">
+    <thead><tr><th>#</th><th>Title</th><th>Level</th><th>Words</th><th>Questions</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody id="lesson-rows"><tr><td colspan="6" class="loading">Loading…</td></tr></tbody>
+  </table></div>
+</section>
+
+<!-- Vocabulary -->
+<section class="tab-panel" id="panel-vocabulary" hidden>
+  <form id="vocabulary-form" class="panel-form" novalidate>
+    <h2 class="form-title">Add a word</h2>
+    <input type="hidden" name="id">
+    <div class="form-grid">
+      <label>Lesson <select name="lesson_id" class="lesson-select" required></select></label>
+      <label>Spanish <input name="spanish" required maxlength="120"></label>
+      <label>English <input name="english" required maxlength="120"></label>
+      <label>Gender
+        <select name="gender">
+          <option value="">(none)</option><option value="masculine">masculine</option><option value="feminine">feminine</option>
+        </select>
+      </label>
+      <label class="span-all">Example sentence <input name="example" maxlength="500"></label>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">Save word</button>
+      <button type="button" class="btn btn-secondary cancel-edit" hidden>Cancel edit</button>
+    </div>
+  </form>
+  <div class="toolbar">
+    <label for="vocabulary-filter">Show lesson</label>
+    <select id="vocabulary-filter" class="lesson-select" data-include-all="true"></select>
+  </div>
+  <div class="table-wrap"><table class="data-table">
+    <thead><tr><th>Spanish</th><th>English</th><th>Gender</th><th>Lesson</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody id="vocabulary-rows"></tbody>
+  </table></div>
+</section>
+
+<!-- Questions -->
+<section class="tab-panel" id="panel-questions" hidden>
+  <form id="question-form" class="panel-form" novalidate>
+    <h2 class="form-title">Add a question</h2>
+    <input type="hidden" name="id">
+    <div class="form-grid">
+      <label>Lesson <select name="lesson_id" class="lesson-select" required></select></label>
+      <label>Type <select name="question_type" id="question-type-select" required></select></label>
+      <label class="span-all">Prompt <input name="prompt" required maxlength="1000"></label>
+      <label>Correct answer <input name="correct_answer" required maxlength="255"></label>
+      <label>Accepted alternatives <small>(one per line)</small>
+        <textarea name="accepted_answers" rows="2"></textarea>
+      </label>
+      <label>Explanation (English) <textarea name="explanation_en" rows="2" required></textarea></label>
+      <label>Explicación (español) <textarea name="explanation_es" rows="2" required></textarea></label>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">Save question</button>
+      <button type="button" class="btn btn-secondary cancel-edit" hidden>Cancel edit</button>
+    </div>
+  </form>
+  <div class="toolbar">
+    <label for="question-filter">Show lesson</label>
+    <select id="question-filter" class="lesson-select" data-include-all="true"></select>
+  </div>
+  <div class="table-wrap"><table class="data-table">
+    <thead><tr><th>Prompt</th><th>Answer</th><th>Type</th><th>Lesson</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody id="question-rows"></tbody>
+  </table></div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/manage.js') }}"></script>{% endblock %}

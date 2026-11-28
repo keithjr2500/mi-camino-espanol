@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Flashcards{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Vocabulary flashcards</h1>
+  <p class="lead">Click the card (or press the space bar) to flip it. Use the arrow keys to move between cards.</p>
+</div>
+
+<div class="toolbar">
+  <label for="lesson-filter">Lesson</label>
+  <select id="lesson-filter">
+    <option value="">All lessons</option>
+  </select>
+  <label class="checkbox"><input type="checkbox" id="english-first"> Show English first</label>
+  <button type="button" class="btn btn-secondary" id="shuffle-btn">Shuffle</button>
+</div>
+
+<div id="flashcard-area" aria-live="polite">
+  <p class="loading">Loading vocabulary…</p>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/flashcards.js') }}"></script>{% endblock %}
