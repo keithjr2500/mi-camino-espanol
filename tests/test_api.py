@@ -1,0 +1,363 @@
+import unittest
+from unittest.mock import patch
+
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
+
+from app import create_app
+from app.models import Attempt, Lesson, Question, Vocabulary, db
+from seed import seed_database
+
+
+class ApiTestCase(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app(
+            {
+                "TESTING": True,
+                "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
+                "SECRET_KEY": "test-secret",
+            }
+        )
+        self.client = self.app.test_client()
+        with self.app.app_context():
+            db.create_all()
+
+    def tearDown(self):
+        with self.app.app_context():
+            db.session.remove()
+            db.drop_all()
+
+    def add_lesson(self, title="Greetings", level="A1", position=1):
+        with self.app.app_context():
+            lesson = Lesson(title=title, level=level, description=f"{title} description", position=position)
+            db.session.add(lesson)
+            db.session.commit()
+            return lesson.id
+
+    def add_question(self, lesson_id, prompt="What does hola mean?", answer="hello", **extra):
+        with self.app.app_context():
+            question = Question(
+                lesson_id=lesson_id,
+                question_type=extra.pop("question_type", "translation"),
+                prompt=prompt,
+                correct_answer=answer,
+                accepted_answers=extra.pop("accepted_answers", []),
+                explanation_en=extra.pop("explanation_en", "Hello means hola."),
+                explanation_es=extra.pop("explanation_es", "Hola significa hello."),
+            )
+            db.session.add(question)
+            db.session.commit()
+            return question.id
+
+    def test_lesson_crud_and_partial_update(self):
+        created = self.client.post(
+            "/api/lessons",
+            json={"title": "Numbers", "level": "A1", "description": "Count", "position": 2},
+        )
+        self.assertEqual(created.status_code, 201)
+        lesson_id = created.get_json()["id"]
+
+        listed = self.client.get("/api/lessons")
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual([item["title"] for item in listed.get_json()], ["Numbers"])
+
+        updated = self.client.put(f"/api/lessons/{lesson_id}", json={"position": 7})
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.get_json()["position"], 7)
+        self.assertEqual(updated.get_json()["title"], "Numbers")
+
+        deleted = self.client.delete(f"/api/lessons/{lesson_id}")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(self.client.get(f"/api/lessons/{lesson_id}").status_code, 404)
+
+    def test_lesson_validation_duplicate_and_missing(self):
+        payload = {"title": "Numbers", "level": "A1", "description": "Count"}
+        self.assertEqual(self.client.post("/api/lessons", json=payload).status_code, 201)
+
+        duplicate = self.client.post("/api/lessons", json=payload)
+        self.assertEqual(duplicate.status_code, 409)
+
+        invalid = self.client.post(
+            "/api/lessons",
+            json={"title": "", "level": "B1", "position": -1},
+        )
+        self.assertEqual(invalid.status_code, 400)
+        details = invalid.get_json()["details"]
+        self.assertIn("title", details)
+        self.assertIn("level", details)
+        self.assertIn("position", details)
+
+        invalid_json = self.client.post("/api/lessons", data="[]", content_type="application/json")
+        self.assertEqual(invalid_json.status_code, 400)
+        self.assertEqual(self.client.get("/api/lessons/99999").status_code, 404)
+
+    def test_vocabulary_crud_filter_and_validation(self):
+        lesson_id = self.add_lesson()
+        created = self.client.post(
+            "/api/vocabulary",
+            json={
+                "lesson_id": lesson_id,
+                "spanish": "hola",
+                "english": "hello",
+                "gender": None,
+                "example": "Hola, amigo.",
+            },
+        )
+        self.assertEqual(created.status_code, 201)
+        word_id = created.get_json()["id"]
+
+        filtered = self.client.get(f"/api/vocabulary?lesson_id={lesson_id}")
+        self.assertEqual(filtered.status_code, 200)
+        self.assertEqual(len(filtered.get_json()), 1)
+
+        updated = self.client.put(f"/api/vocabulary/{word_id}", json={"english": "hi"})
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.get_json()["english"], "hi")
+
+        invalid = self.client.post(
+            "/api/vocabulary",
+            json={"lesson_id": 99999, "spanish": "adios", "english": "goodbye", "gender": None},
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn("lesson_id", invalid.get_json()["details"])
+
+        invalid_gender = self.client.post(
+            "/api/vocabulary",
+            json={"lesson_id": lesson_id, "spanish": "adios", "english": "goodbye", "gender": "unknown"},
+        )
+        self.assertEqual(invalid_gender.status_code, 400)
+        self.assertIn("gender", invalid_gender.get_json()["details"])
+
+        self.assertEqual(self.client.delete(f"/api/vocabulary/{word_id}").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/vocabulary/{word_id}").status_code, 404)
+
+    def test_question_crud_and_partial_update(self):
+        lesson_id = self.add_lesson()
+        created = self.client.post(
+            "/api/questions",
+            json={
+                "lesson_id": lesson_id,
+                "question_type": "translation",
+                "prompt": "Translate hello",
+                "correct_answer": "hola",
+                "accepted_answers": ["buenos dias", "hey"],
+                "explanation_en": "Hola means hello.",
+                "explanation_es": "Hola significa hello.",
+            },
+        )
+        self.assertEqual(created.status_code, 201)
+        question_id = created.get_json()["id"]
+
+        updated = self.client.put(
+            f"/api/questions/{question_id}",
+            json={"accepted_answers": ["hola"], "prompt": "Translate the greeting"},
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.get_json()["accepted_answers"], ["hola"])
+
+        invalid = self.client.post(
+            "/api/questions",
+            json={
+                "lesson_id": lesson_id,
+                "question_type": "unknown",
+                "prompt": "",
+                "correct_answer": "",
+                "accepted_answers": ["x" * 256],
+                "explanation_en": "",
+                "explanation_es": "",
+            },
+        )
+        self.assertEqual(invalid.status_code, 400)
+        details = invalid.get_json()["details"]
+        self.assertIn("question_type", details)
+        self.assertIn("accepted_answers", details)
+
+        self.assertEqual(self.client.delete(f"/api/questions/{question_id}").status_code, 200)
+
+    def test_lesson_delete_cascades_vocabulary_questions_and_attempts(self):
+        lesson_id = self.add_lesson()
+        question_id = self.add_question(lesson_id)
+        with self.app.app_context():
+            db.session.add(Vocabulary(lesson_id=lesson_id, spanish="hola", english="hello"))
+            db.session.commit()
+
+        attempt = self.client.post(
+            "/api/attempts",
+            json={"question_id": question_id, "answer": "hello"},
+        )
+        self.assertEqual(attempt.status_code, 201)
+
+        self.assertEqual(self.client.delete(f"/api/lessons/{lesson_id}").status_code, 200)
+        with self.app.app_context():
+            self.assertIsNone(db.session.get(Lesson, lesson_id))
+            self.assertIsNone(db.session.get(Vocabulary, 1))
+            self.assertIsNone(db.session.get(Question, question_id))
+            self.assertEqual(Attempt.query.count(), 0)
+
+    def test_daily_test_is_balanced_and_hides_answers(self):
+        lesson_ids = [self.add_lesson(f"Lesson {number}", position=number) for number in range(1, 4)]
+        for lesson_id in lesson_ids:
+            for number in range(4):
+                self.add_question(
+                    lesson_id,
+                    prompt=f"Question {number}",
+                    answer=f"answer-{number}",
+                )
+
+        response = self.client.get("/api/tests/daily")
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["count"], 10)
+
+        counts = {}
+        for question in payload["questions"]:
+            self.assertNotIn("correct_answer", question)
+            self.assertNotIn("accepted_answers", question)
+            counts[question["lesson_id"]] = counts.get(question["lesson_id"], 0) + 1
+        self.assertEqual(sorted(counts.values()), [3, 3, 4])
+
+        filtered = self.client.get(f"/api/tests/daily?lesson_id={lesson_ids[0]}").get_json()
+        self.assertEqual(filtered["count"], 4)
+        self.assertTrue(all(question["lesson_id"] == lesson_ids[0] for question in filtered["questions"]))
+
+    def test_attempt_grading_history_review_and_progress(self):
+        lesson_id = self.add_lesson()
+        correct_id = self.add_question(
+            lesson_id,
+            prompt="Translate buenos dias",
+            answer="good morning",
+            accepted_answers=["morning"],
+        )
+        wrong_id = self.add_question(
+            lesson_id,
+            prompt="Translate hola",
+            answer="hello",
+        )
+
+        correct = self.client.post("/api/attempts", json={"question_id": correct_id, "answer": "GOOD MORNING."})
+        self.assertEqual(correct.status_code, 201)
+        self.assertTrue(correct.get_json()["is_correct"])
+
+        accepted = self.client.post("/api/attempts", json={"question_id": correct_id, "answer": "morning"})
+        self.assertTrue(accepted.get_json()["is_correct"])
+
+        wrong = self.client.post("/api/attempts", json={"question_id": wrong_id, "answer": "goodbye"})
+        self.assertFalse(wrong.get_json()["is_correct"])
+
+        invalid = self.client.post("/api/attempts", json={"question_id": wrong_id, "answer": " "})
+        self.assertEqual(invalid.status_code, 400)
+
+        missing_question = self.client.post("/api/attempts", json={"question_id": 99999, "answer": "hello"})
+        self.assertEqual(missing_question.status_code, 404)
+
+        history = self.client.get("/api/attempts?status=incorrect&limit=50").get_json()
+        self.assertEqual(len(history), 1)
+        self.assertFalse(history[0]["is_correct"])
+
+        invalid_status = self.client.get("/api/attempts?status=maybe")
+        self.assertEqual(invalid_status.status_code, 400)
+        invalid_limit = self.client.get("/api/attempts?limit=0")
+        self.assertEqual(invalid_limit.status_code, 400)
+
+        progress = self.client.get("/api/progress").get_json()
+        self.assertEqual(progress["overall"]["attempts"], 3)
+        self.assertEqual(progress["overall"]["correct"], 2)
+        self.assertEqual(progress["overall"]["accuracy"], 66.7)
+        self.assertFalse(progress["overall"]["meets_target"])
+        self.assertEqual(progress["lessons"][0]["attempts"], 3)
+
+    def test_accent_matching_returns_reminder(self):
+        lesson_id = self.add_lesson()
+        question_id = self.add_question(lesson_id, prompt="Conjugate bebeis", answer="bebéis")
+        response = self.client.post("/api/attempts", json={"question_id": question_id, "answer": "bebeis"})
+        payload = response.get_json()
+        self.assertTrue(payload["is_correct"])
+        self.assertIn("bebéis", payload["accent_note"])
+
+    def test_options_and_not_found_routes(self):
+        options = self.client.get("/api/options").get_json()
+        self.assertEqual(options["levels"], ["A1", "A2"])
+        self.assertIn("translation", options["question_types"])
+
+        api_missing = self.client.get("/api/does-not-exist")
+        self.assertEqual(api_missing.status_code, 404)
+        self.assertIn("error", api_missing.get_json())
+
+        page_missing = self.client.get("/does-not-exist")
+        self.assertEqual(page_missing.status_code, 404)
+        self.assertIn("text/html", page_missing.content_type)
+
+    def test_method_not_allowed_is_json_for_api(self):
+        response = self.client.post("/api/lessons/1")
+        self.assertEqual(response.status_code, 405)
+        self.assertIn("error", response.get_json())
+
+    def test_database_error_handlers(self):
+        lesson_id = self.add_lesson()
+
+        with patch("app.api.db.session.commit", side_effect=IntegrityError("duplicate", {}, Exception())):
+            response = self.client.post(
+                "/api/lessons",
+                json={"title": "Duplicate", "level": "A1"},
+            )
+            self.assertEqual(response.status_code, 409)
+
+        with patch("app.api.db.session.commit", side_effect=SQLAlchemyError("database broke")):
+            response = self.client.post(
+                "/api/lessons",
+                json={"title": "Broken", "level": "A1"},
+            )
+            self.assertEqual(response.status_code, 500)
+
+        with patch("app.api.db.session.get", side_effect=OperationalError("connection", {}, Exception())):
+            response = self.client.get(f"/api/lessons/{lesson_id}")
+            self.assertEqual(response.status_code, 503)
+
+
+class SeedTestCase(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app(
+            {
+                "TESTING": True,
+                "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
+                "SECRET_KEY": "test-secret",
+            }
+        )
+
+    def test_seed_is_repeat_safe_and_loads_starter_content(self):
+        self.assertTrue(seed_database(self.app))
+        self.assertFalse(seed_database(self.app))
+
+        with self.app.app_context():
+            self.assertEqual(Lesson.query.count(), 12)
+            self.assertGreater(Vocabulary.query.count(), 0)
+            self.assertGreater(Question.query.count(), 0)
+            db.session.remove()
+            db.drop_all()
+
+
+class ConfigTestCase(unittest.TestCase):
+    def test_testing_database_override_is_allowed(self):
+        app = create_app(
+            {
+                "TESTING": True,
+                "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
+            }
+        )
+        self.assertTrue(app.testing)
+
+    def test_missing_database_configuration_is_rejected(self):
+        with self.assertRaises(RuntimeError):
+            create_app({"TESTING": False, "SQLALCHEMY_DATABASE_URI": None})
+
+    def test_wrong_database_configuration_is_rejected(self):
+        with self.assertRaises(RuntimeError):
+            create_app(
+                {
+                    "TESTING": False,
+                    "SQLALCHEMY_DATABASE_URI": "postgresql://localhost/another_database",
+                }
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

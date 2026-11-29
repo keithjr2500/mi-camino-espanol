@@ -14,14 +14,13 @@ from app.models import Lesson, Question, Vocabulary, db
 from seed_data import LESSONS
 
 
-def seed():
-    app = create_app()
+def seed_database(app):
     with app.app_context():
         db.create_all()
 
         if Lesson.query.count() > 0:
             print("Lessons already exist. Skipping seed so existing data is not duplicated.")
-            return
+            return False
 
         for position, lesson_data in enumerate(LESSONS, start=1):
             lesson = Lesson(
@@ -52,6 +51,12 @@ def seed():
             f"Seeded {Lesson.query.count()} lessons, {Vocabulary.query.count()} vocabulary words "
             f"and {Question.query.count()} questions."
         )
+        return True
+
+
+def seed():
+    app = create_app()
+    seed_database(app)
 
 
 if __name__ == "__main__":

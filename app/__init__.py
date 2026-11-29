@@ -19,7 +19,10 @@ def create_app(config_overrides=None):
     if config_overrides:
         app.config.update(config_overrides)
 
-    check_database_url(app.config["SQLALCHEMY_DATABASE_URI"])
+    check_database_url(
+        app.config["SQLALCHEMY_DATABASE_URI"],
+        allow_test_database=app.config.get("TESTING", False),
+    )
     db.init_app(app)
 
     from .api import api_bp

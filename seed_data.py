@@ -4,7 +4,7 @@ This file is plain data so it is easy to read and extend.
 
 Vocabulary tuples:  (spanish, english, gender or None, example sentence)
 Question tuples:    (question_type, prompt, correct_answer, [accepted alternatives],
-                     explanation_en, explanation_es)
+                    explanation_en, explanation_es)
 """
 
 M, F = "masculine", "feminine"

@@ -33,10 +33,10 @@ class Lesson(db.Model):
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
 
     vocabulary = db.relationship(
-        "Vocabulary", back_populates="lesson", cascade="all, delete-orphan", passive_deletes=True
+        "Vocabulary", back_populates="lesson", cascade="all, delete-orphan"
     )
     questions = db.relationship(
-        "Question", back_populates="lesson", cascade="all, delete-orphan", passive_deletes=True
+        "Question", back_populates="lesson", cascade="all, delete-orphan"
     )
 
     def to_dict(self):
@@ -97,7 +97,7 @@ class Question(db.Model):
 
     lesson = db.relationship("Lesson", back_populates="questions")
     attempts = db.relationship(
-        "Attempt", back_populates="question", cascade="all, delete-orphan", passive_deletes=True
+        "Attempt", back_populates="question", cascade="all, delete-orphan"
     )
 
     def to_dict(self, include_answers=True):

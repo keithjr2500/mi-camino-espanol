@@ -123,6 +123,8 @@ def validate_question(data, partial=False):
         answers = data["accepted_answers"]
         if not isinstance(answers, list) or not all(isinstance(a, str) for a in answers):
             errors["accepted_answers"] = "accepted_answers must be a list of text values."
+        elif any(len(a.strip()) > 255 for a in answers):
+            errors["accepted_answers"] = "Each accepted answer must be 255 characters or fewer."
         else:
             cleaned["accepted_answers"] = [a.strip() for a in answers if a.strip()]
     elif not partial:

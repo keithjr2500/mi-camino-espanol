@@ -345,7 +345,8 @@ def list_attempts():
     if status not in ("all", "correct", "incorrect"):
         raise ValidationError({"status": "Must be one of: all, correct, incorrect."})
 
-    limit = optional_int_arg("limit") or 100
+    limit_arg = optional_int_arg("limit")
+    limit = 100 if limit_arg is None else limit_arg
     if not 1 <= limit <= 500:
         raise ValidationError({"limit": "Must be between 1 and 500."})
 

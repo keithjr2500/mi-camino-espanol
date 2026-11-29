@@ -29,12 +29,14 @@ class Config:
     JSON_AS_ASCII = False
 
 
-def check_database_url(url):
+def check_database_url(url, allow_test_database=False):
     """Raise a clear error if DATABASE_URL is missing or points at the wrong database."""
     if not url:
         raise RuntimeError(
             "DATABASE_URL is not set. Copy .env.example to .env and fill in your connection details."
         )
+    if allow_test_database:
+        return
     database_name = make_url(url).database
     if database_name != EXPECTED_DATABASE_NAME:
         raise RuntimeError(
