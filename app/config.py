@@ -29,13 +29,32 @@ class Config:
     JSON_AS_ASCII = False
 
 
+# Automated tests may only use a throwaway in-memory SQLite database.
+# "sqlite://" (database None) and "sqlite:///:memory:" both mean exactly that.
+APPROVED_TEST_DRIVERS = {"sqlite", "sqlite+pysqlite"}
+APPROVED_TEST_DATABASES = {None, ":memory:"}
+
+TEST_DATABASE_ERROR = (
+    "Testing is enabled, but the database is not an approved in-memory SQLite "
+    "database (use sqlite:///:memory:). Refusing to continue so tests cannot "
+    f"modify the '{EXPECTED_DATABASE_NAME}' database."
+)
+
+
 def check_database_url(url, allow_test_database=False):
-    """Raise a clear error if DATABASE_URL is missing or points at the wrong database."""
+    """Raise a clear error if DATABASE_URL is missing or unsafe.
+
+    allow_test_database is True when TESTING is on. It does not skip validation:
+    it applies the stricter test rule (fail closed), which accepts only an
+    in-memory SQLite database. Error messages never include the URL itself,
+    because a database URL can contain a password.
+    """
     if not url:
         raise RuntimeError(
             "DATABASE_URL is not set. Copy .env.example to .env and fill in your connection details."
         )
     if allow_test_database:
+        check_test_database_url(url)
         return
     database_name = make_url(url).database
     if database_name != EXPECTED_DATABASE_NAME:
@@ -43,3 +62,30 @@ def check_database_url(url, allow_test_database=False):
             f"DATABASE_URL points at '{database_name}', but this app only uses the "
             f"'{EXPECTED_DATABASE_NAME}' database. Refusing to continue so other databases stay untouched."
         )
+
+
+def check_test_database_url(url):
+    """Fail closed: accept only a plain in-memory SQLite URL while testing.
+
+    Anything else is rejected: other database engines, SQLite files, a host,
+    a username or password, and any query options (for example ?uri=true or
+    ?mode=...), because options can change where SQLite actually stores data.
+    """
+    try:
+        parsed = make_url(url)
+    except Exception:
+        # "from None" stops Python from attaching the original error,
+        # which could echo the URL (and any password) in the traceback.
+        raise RuntimeError(TEST_DATABASE_ERROR) from None
+
+    is_safe = (
+        parsed.drivername in APPROVED_TEST_DRIVERS
+        and parsed.database in APPROVED_TEST_DATABASES
+        and not parsed.query
+        and parsed.host is None
+        and parsed.port is None
+        and parsed.username is None
+        and parsed.password is None
+    )
+    if not is_safe:
+        raise RuntimeError(TEST_DATABASE_ERROR)
