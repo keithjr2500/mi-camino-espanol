@@ -20,6 +20,21 @@ TARGET_ACCURACY = 80
 # Number of questions in the daily practice test.
 DAILY_TEST_SIZE = 10
 
+# --- CORS (Decision C) -------------------------------------------------------
+# CORS tells a *browser* which other origins may read API responses. It is NOT
+# authentication or authorization: it never identifies a user, and clients
+# outside a browser (curl, scripts) ignore it. The server still runs every
+# request it receives, whatever the Origin.
+
+# Anchored regex: matches "/api/..." only, never "/apiary" or HTML pages.
+CORS_API_PATTERN = r"^/api/.*$"
+
+# Plain strings (no regex characters), so Flask-Cors compares them exactly and
+# look-alikes such as "http://localhost:5173.evil.example" do not match.
+CORS_APPROVED_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
+CORS_APPROVED_METHODS = ("GET", "POST", "OPTIONS")
+CORS_APPROVED_HEADERS = ("Content-Type",)
+
 
 class Config:
     SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URL")
@@ -27,6 +42,15 @@ class Config:
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-only-not-secret")
     # Keep non-ASCII characters (like ñ and á) readable in JSON responses.
     JSON_AS_ASCII = False
+
+    # Flask-Cors option names, so even a bare CORS(app) would stay restricted.
+    CORS_RESOURCES = CORS_API_PATTERN
+    CORS_ORIGINS = list(CORS_APPROVED_ORIGINS)
+    CORS_METHODS = list(CORS_APPROVED_METHODS)
+    CORS_ALLOW_HEADERS = list(CORS_APPROVED_HEADERS)
+    CORS_SUPPORTS_CREDENTIALS = False  # never send Access-Control-Allow-Credentials
+    CORS_SEND_WILDCARD = False  # echo the approved origin, never "*"
+    CORS_ALWAYS_SEND = False  # no CORS headers on requests without an Origin
 
 
 # Automated tests may only use a throwaway in-memory SQLite database.

@@ -8,6 +8,7 @@ two separate blueprints:
 """
 
 from flask import Flask, jsonify, render_template, request
+from flask_cors import CORS
 
 from .config import Config, check_database_url
 from .models import db
@@ -24,6 +25,7 @@ def create_app(config_overrides=None):
         allow_test_database=app.config.get("TESTING", False),
     )
     db.init_app(app)
+    init_cors(app)
 
     from .api import api_bp
     from .pages import pages_bp
@@ -45,3 +47,24 @@ def create_app(config_overrides=None):
         return error
 
     return app
+
+
+def init_cors(app):
+    """Let the approved local React origins call /api/* only (Decision C).
+
+    Runs after the database guard, so an unsafe configuration still fails
+    before anything else is set up. Every value comes from app.config.
+    """
+    CORS(
+        app,
+        resources={
+            app.config["CORS_RESOURCES"]: {
+                "origins": app.config["CORS_ORIGINS"],
+                "methods": app.config["CORS_METHODS"],
+                "allow_headers": app.config["CORS_ALLOW_HEADERS"],
+                "supports_credentials": app.config["CORS_SUPPORTS_CREDENTIALS"],
+                "send_wildcard": app.config["CORS_SEND_WILDCARD"],
+                "always_send": app.config["CORS_ALWAYS_SEND"],
+            }
+        },
+    )
