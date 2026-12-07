@@ -2,16 +2,24 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { API_BASE_URL } from './api/client'
-import { deferred, jsonResponse, makeLesson, makeWord } from './test/helpers'
+import { deferred, generatedAudioBody, jsonResponse, makeLesson, makeWord } from './test/helpers'
 
 type Route = () => Promise<Response>
+
+// Pronunciation history and statistics answer "nothing yet" unless a test
+// supplies its own routes for them.
+const DEFAULT_ROUTES: Record<string, Route> = {
+  '/api/history': async () => jsonResponse([]),
+  '/api/stats': async () => jsonResponse({ totalGenerations: 0, mostUsedVoice: null }),
+}
 
 // A fake Flask API: each route returns whatever the test chooses, and any
 // other request fails. Keys are a path for GET ('/api/lessons') or
 // 'METHOD path' for anything else ('POST /api/vocabulary'). It deliberately
 // ignores AbortSignal, so the stale-response test proves that the hook itself
 // discards old responses.
-function stubApi(routes: Record<string, Route>) {
+function stubApi(testRoutes: Record<string, Route>) {
+  const routes = { ...DEFAULT_ROUTES, ...testRoutes }
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     const path = url.replace(API_BASE_URL, '')
     const method = init?.method ?? 'GET'
@@ -254,5 +262,155 @@ describe('App', () => {
       refreshed.resolve(jsonResponse([makeWord(), adios]))
     })
     expect(screen.getByText('adiós')).toBeTruthy()
+  })
+})
+
+describe('App pronunciation', () => {
+  const hola = makeWord()
+  const ano = makeWord({ id: 2, spanish: 'el año', english: 'the year', example: '¡Feliz año nuevo!' })
+  const historyItem = { id: 7, text: 'hola', voiceId: 'Lupe', size: 10, createdAt: '2026-12-06T12:00:00' }
+
+  function listenButtons() {
+    return screen.getAllByRole('button', { name: /^Listen to/ })
+  }
+
+  function callsTo(fetchMock: ReturnType<typeof stubApi>, key: string) {
+    return fetchMock.mock.calls.filter(
+      ([url, init]) => `${init?.method ?? 'GET'} ${url.replace(API_BASE_URL, '')}` === key,
+    )
+  }
+
+  it('generates one pronunciation, disables every Listen button meanwhile, then plays it', async () => {
+    const audio = deferred<Response>()
+    let generated = false
+    const fetchMock = stubApi({
+      '/api/lessons': async () => jsonResponse(lessons),
+      '/api/vocabulary': async () => jsonResponse([hola, ano]),
+      'POST /api/generate': () => audio.promise,
+      '/api/history': async () => jsonResponse(generated ? [historyItem] : []),
+      '/api/stats': async () =>
+        jsonResponse({ totalGenerations: generated ? 1 : 0, mostUsedVoice: generated ? 'Lupe' : null }),
+    })
+    render(<App />)
+    expect(await screen.findByText('No pronunciations yet.')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Listen to "hola"' }))
+
+    const panel = screen.getByRole('region', { name: 'Pronunciation' })
+    expect(within(panel).getByRole('status').textContent).toBe('Creating pronunciation for hola...')
+    expect(listenButtons().every((button) => button.matches(':disabled'))).toBe(true)
+    expect(screen.getByRole('button', { name: 'Listen to "hola"' }).textContent).toBe('Creating...')
+    // Another click (even on a different word) starts no second paid request.
+    fireEvent.click(screen.getByRole('button', { name: 'Listen to "el año"' }))
+    expect(callsTo(fetchMock, 'POST /api/generate')).toHaveLength(1)
+    expect(JSON.parse(String(callsTo(fetchMock, 'POST /api/generate')[0][1]?.body))).toEqual({
+      vocabularyId: 1,
+      voiceId: 'Lupe',
+    })
+
+    generated = true
+    await act(async () => {
+      audio.resolve(jsonResponse(generatedAudioBody()))
+    })
+
+    expect(screen.getByRole('group', { name: 'Pronunciation of "hola"' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy()
+    expect(listenButtons().some((button) => button.matches(':disabled'))).toBe(false)
+    expect(await screen.findByText('Lupe · 10 B ·', { exact: false })).toBeTruthy()
+    expect(screen.getByText('Total pronunciations').nextElementSibling?.textContent).toBe('1')
+    expect(callsTo(fetchMock, 'GET /api/history')).toHaveLength(2)
+    expect(callsTo(fetchMock, 'GET /api/stats')).toHaveLength(2)
+  })
+
+  it('shows a fixed message when generation fails and never retries', async () => {
+    const fetchMock = stubApi({
+      '/api/lessons': async () => jsonResponse(lessons),
+      '/api/vocabulary': async () => jsonResponse([hola]),
+      'POST /api/generate': async () => jsonResponse({ error: 'AccessDenied arn:aws:secret' }, 503),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Listen to "hola"' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Pronunciation is temporarily unavailable.')
+    expect(document.body.textContent).not.toContain('arn:aws')
+    // The vocabulary list still works.
+    expect(within(screen.getByRole('region', { name: 'Vocabulary' })).getByText('hola')).toBeTruthy()
+    expect(callsTo(fetchMock, 'POST /api/generate')).toHaveLength(1)
+    expect(callsTo(fetchMock, 'GET /api/history')).toHaveLength(1) // no refresh after failure
+    expect(screen.getByRole('button', { name: 'Listen to "hola"' }).matches(':disabled')).toBe(false)
+  })
+
+  it('refuses malformed audio from the server', async () => {
+    stubApi({
+      '/api/lessons': async () => jsonResponse(lessons),
+      '/api/vocabulary': async () => jsonResponse([hola]),
+      'POST /api/generate': async () => jsonResponse(generatedAudioBody({ size: 999 })),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Listen to "hola"' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('could not be used')
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('keeps the pending result when the filter changes, without a new request', async () => {
+    const audio = deferred<Response>()
+    const fetchMock = stubApi({
+      '/api/lessons': async () => jsonResponse(lessons),
+      '/api/vocabulary': async () => jsonResponse([hola]),
+      '/api/vocabulary?lesson_id=2': async () => jsonResponse([]),
+      'POST /api/generate': () => audio.promise,
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Listen to "hola"' }))
+
+    fireEvent.change(screen.getByLabelText('Lesson'), { target: { value: '2' } })
+    expect(await screen.findByText('No vocabulary found for this selection.')).toBeTruthy()
+
+    await act(async () => {
+      audio.resolve(jsonResponse(generatedAudioBody()))
+    })
+    expect(screen.getByRole('group', { name: 'Pronunciation of "hola"' })).toBeTruthy()
+    expect(callsTo(fetchMock, 'POST /api/generate')).toHaveLength(1)
+  })
+
+  it('cancels a pending request when the page goes away and ignores its late answer', async () => {
+    const audio = deferred<Response>()
+    const fetchMock = stubApi({
+      '/api/lessons': async () => jsonResponse(lessons),
+      '/api/vocabulary': async () => jsonResponse([hola]),
+      'POST /api/generate': () => audio.promise,
+    })
+    const consoleError = vi.spyOn(console, 'error')
+    const { unmount } = render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Listen to "hola"' }))
+    const signal = callsTo(fetchMock, 'POST /api/generate')[0][1]?.signal
+
+    unmount()
+    expect(signal?.aborted).toBe(true)
+
+    await act(async () => {
+      audio.resolve(jsonResponse(generatedAudioBody()))
+    })
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+    expect(consoleError).not.toHaveBeenCalled()
+  })
+
+  it('keeps vocabulary working when history and statistics fail', async () => {
+    stubApi({
+      '/api/lessons': async () => jsonResponse(lessons),
+      '/api/vocabulary': async () => jsonResponse([hola]),
+      '/api/history': async () => jsonResponse({ error: 'relation does not exist' }, 500),
+      '/api/stats': async () => jsonResponse({ error: 'relation does not exist' }, 500),
+    })
+    render(<App />)
+
+    expect(await screen.findByText('hola')).toBeTruthy()
+    const history = screen.getByRole('region', { name: 'Pronunciation history' })
+    expect(await within(history).findAllByRole('alert')).toHaveLength(2)
+    expect(history.textContent).not.toContain('relation does not exist')
+    expect(screen.getByRole('button', { name: 'Add word' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Listen to "hola"' }).matches(':disabled')).toBe(false)
   })
 })

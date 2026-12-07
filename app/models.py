@@ -2,6 +2,7 @@
 
     lessons 1 ──< vocabulary
     lessons 1 ──< questions 1 ──< attempts
+    audio_generations (standalone: pronunciation history, no foreign keys)
 
 Deleting a lesson deletes its vocabulary and questions; deleting a question
 deletes its attempts (ON DELETE CASCADE in the database).
@@ -148,4 +149,36 @@ class Attempt(db.Model):
             "correct_answer": question.correct_answer,
             "explanation_en": question.explanation_en,
             "explanation_es": question.explanation_es,
+        }
+
+
+# Text longer than this is shortened in history responses (as in the Day 3 challenge).
+HISTORY_TEXT_PREVIEW_LENGTH = 50
+
+
+class AudioGeneration(db.Model):
+    """One successful Amazon Polly synthesis.
+
+    Only metadata is stored. The MP3 itself is never saved in the database,
+    so the table grows by a few small rows, not by audio files.
+    """
+
+    __tablename__ = "audio_generations"
+
+    id = db.Column(db.Integer, primary_key=True)
+    text_content = db.Column(db.Text, nullable=False)
+    voice_id = db.Column(db.String(50), nullable=False)
+    audio_size = db.Column(db.Integer, nullable=False)  # bytes of MP3 returned
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+
+    def to_dict(self):
+        text = self.text_content
+        if len(text) > HISTORY_TEXT_PREVIEW_LENGTH:
+            text = text[:HISTORY_TEXT_PREVIEW_LENGTH] + "..."
+        return {
+            "id": self.id,
+            "text": text,
+            "voiceId": self.voice_id,
+            "size": self.audio_size,
+            "createdAt": self.created_at.isoformat() if self.created_at else None,
         }

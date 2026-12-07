@@ -6,17 +6,43 @@ The browser's JavaScript calls these endpoints with fetch(). Each route:
 3. returns JSON plus an appropriate HTTP status code.
 """
 
+import base64
 import random
 from datetime import date
 
 from flask import Blueprint, jsonify, request
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
+from werkzeug.exceptions import RequestEntityTooLarge
 
-from .config import DAILY_TEST_SIZE, TARGET_ACCURACY
+from . import speech
+from .config import (
+    DAILY_TEST_SIZE,
+    HISTORY_LIMIT,
+    MAX_GENERATE_BODY_BYTES,
+    MAX_SPEECH_TEXT_LENGTH,
+    POLLY_AUDIO_CONTENT_TYPE,
+    TARGET_ACCURACY,
+)
 from .grading import check_answer
-from .models import GENDERS, LEVELS, QUESTION_TYPES, Attempt, Lesson, Question, Vocabulary, db
-from .validation import ValidationError, validate_lesson, validate_question, validate_vocabulary
+from .models import (
+    GENDERS,
+    LEVELS,
+    QUESTION_TYPES,
+    Attempt,
+    AudioGeneration,
+    Lesson,
+    Question,
+    Vocabulary,
+    db,
+)
+from .validation import (
+    ValidationError,
+    validate_generate_request,
+    validate_lesson,
+    validate_question,
+    validate_vocabulary,
+)
 
 api_bp = Blueprint("api", __name__)
 
@@ -46,6 +72,11 @@ def handle_operational_error(error):
 def handle_database_error(error):
     db.session.rollback()
     return jsonify({"error": "A database error occurred. Have you run seed.py to create the tables?"}), 500
+
+
+@api_bp.errorhandler(RequestEntityTooLarge)
+def handle_body_too_large(error):
+    return jsonify({"error": "The request body is too large."}), 413
 
 
 def get_json_body():
@@ -406,5 +437,83 @@ def get_progress():
                 "meets_target": overall is not None and overall >= TARGET_ACCURACY,
             },
             "lessons": lessons_progress,
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# Pronunciation (Amazon Polly) and generation history
+# ---------------------------------------------------------------------------
+# Contract follows the Week 3 Day 3 "Full-Stack Voice Generator" challenge.
+# CORS limits which browser pages may read these responses; it is not
+# authentication and it does not limit cost. Anything that can reach Flask
+# (for example a local script) can still call POST /api/generate.
+
+@api_bp.post("/generate")
+def generate_speech():
+    # Applies to this route only; the rest of the API keeps Flask's default.
+    request.max_content_length = MAX_GENERATE_BODY_BYTES
+    payload = validate_generate_request(get_json_body())
+    voice_id = payload["voice_id"]
+
+    text = payload["text"]
+    if payload["vocabulary_id"] is not None:
+        # Read-only lookup of an existing word; vocabulary is never modified here.
+        word = db.session.get(Vocabulary, payload["vocabulary_id"])
+        if word is None:
+            return jsonify({"error": f"Vocabulary {payload['vocabulary_id']} was not found."}), 404
+        text = word.spanish.strip()
+        if not text or len(text) > MAX_SPEECH_TEXT_LENGTH:
+            raise ValidationError({"vocabularyId": "The stored Spanish word cannot be pronounced."})
+
+    # Everything above is validated before the AWS client is created or called.
+    try:
+        audio = speech.synthesize_speech(text, voice_id)
+    except speech.SpeechError as error:
+        return jsonify({"error": error.public_message}), error.status
+
+    # History is saved only after Polly succeeded. If this commit fails, the
+    # shared database error handlers roll the session back and return an
+    # error; Polly has already charged for the synthesis in that case.
+    generation = AudioGeneration(text_content=text, voice_id=voice_id, audio_size=len(audio))
+    db.session.add(generation)
+    db.session.commit()
+
+    return jsonify(
+        {
+            "id": generation.id,
+            "audioData": base64.b64encode(audio).decode("ascii"),
+            "size": len(audio),
+            "contentType": POLLY_AUDIO_CONTENT_TYPE,
+            "voiceId": voice_id,
+        }
+    )
+
+
+@api_bp.get("/history")
+def list_generation_history():
+    # Newest first; id breaks ties when two records share a timestamp.
+    generations = (
+        AudioGeneration.query.order_by(AudioGeneration.created_at.desc(), AudioGeneration.id.desc())
+        .limit(HISTORY_LIMIT)
+        .all()
+    )
+    return jsonify([generation.to_dict() for generation in generations])
+
+
+@api_bp.get("/stats")
+def get_generation_stats():
+    total = db.session.query(func.count(AudioGeneration.id)).scalar()
+    uses = func.count(AudioGeneration.id)
+    most_used = (
+        db.session.query(AudioGeneration.voice_id, uses)
+        .group_by(AudioGeneration.voice_id)
+        .order_by(uses.desc(), AudioGeneration.voice_id)  # name breaks ties
+        .first()
+    )
+    return jsonify(
+        {
+            "totalGenerations": total,
+            "mostUsedVoice": most_used[0] if most_used else None,
         }
     )

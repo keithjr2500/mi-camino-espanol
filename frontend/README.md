@@ -4,9 +4,14 @@ A React + TypeScript frontend built with Vite. It runs alongside the original
 Flask HTML interface and uses the same Flask JSON API (`/api/...`); it has
 no backend logic of its own.
 
-> **Status:** lists vocabulary from the Flask API, filters it by lesson and
-> adds new words (saved in PostgreSQL through Flask). Pronunciation (Amazon
-> Polly) is a later step.
+> **Status:** lists vocabulary from the Flask API, filters it by lesson, adds
+> new words (saved in PostgreSQL through Flask) and plays Spanish
+> pronunciations created by Amazon Polly through Flask, with a history and
+> statistics panel.
+>
+> **Verification status:** pronunciation is verified with automated tests that
+> use fake responses only. It has **not yet** been verified against real AWS
+> or with the `audio_generations` table in PostgreSQL (pending approval).
 
 ## Requirements
 
@@ -48,9 +53,10 @@ configuration approves both origins.
 Start Flask first (`python run.py` in the project root, on `127.0.0.1:5000`).
 `src/api/client.ts` is the only module that calls the API. It:
 
-- reads with `GET` (`/api/lessons`, `/api/vocabulary`) and creates a word with
-  one `POST /api/vocabulary` (JSON body); a failed `POST` is never retried
-  automatically, because a retry could save the same word twice
+- reads with `GET` (`/api/lessons`, `/api/vocabulary`, `/api/history`,
+  `/api/stats`), creates a word with one `POST /api/vocabulary` and asks for a
+  pronunciation with one `POST /api/generate`; a failed `POST` is never retried
+  automatically (a retry could save a word twice or pay for audio twice)
 - checks every response at runtime (`src/api/validation.ts`) and rejects the
   whole response if any record does not match the expected shape
 - shows its own fixed error messages and never displays the server's error text
@@ -62,11 +68,34 @@ submit while one is pending, keeps your entries if saving fails, and refreshes
 the list without changing the lesson filter. If the new word belongs to a
 different lesson than the one shown, a message says so.
 
+### Pronunciation
+
+Each vocabulary card has a **Listen** button. It sends
+`{"vocabularyId": <id>, "voiceId": "Lupe"}`, so Flask reads the stored word
+and calls Amazon Polly; the browser never talks to AWS.
+
+- Only one pronunciation request runs at a time: while it is pending, every
+  Listen button is disabled. Changing the lesson filter starts no new request.
+- Every request has an id and an AbortController. An answer is used only if
+  its request is still current; leaving the page aborts the request. Aborting
+  only stops the browser from waiting: Flask and Polly may still finish (and
+  AWS may still charge).
+- The response is checked before use: valid Base64, decoded length equal to
+  `size`, `contentType` `audio/mpeg`, an allowed voice and a valid id.
+- `AudioPlayer` (`src/components/AudioPlayer.tsx`) offers play/pause, progress,
+  current time, duration and an MP3 download. It removes its event listeners
+  and revokes its Blob URLs when it is removed or the audio changes, and shows
+  a message if the browser refuses to play.
+- Errors use fixed messages; server and AWS error text is never shown.
+- History and statistics refresh after each new pronunciation. If they fail,
+  only their own section shows an error.
+
 **Known limitation:** there is no request timeout yet. If Flask accepts the
 connection but never answers, the page keeps showing "Loading..." until you
 change lesson or reload, and a pending save keeps the form disabled on
 "Saving..." until you reload (check the list afterwards: the word may have been
-saved).
+saved). A pronunciation request that never answers keeps every Listen button
+disabled until you reload the page.
 
 ## Source layout
 
@@ -74,9 +103,11 @@ saved).
 |---|---|
 | `src/api/` | API client, response types, runtime validation, error type |
 | `src/hooks/useApiRequest.ts` | Loading, success and error state, retry and cancellation |
-| `src/components/` | `LessonSelector`, `VocabularyForm`, `VocabularyList`, `VocabularyCard`, `StatusMessage` |
+| `src/components/` | `LessonSelector`, `VocabularyForm`, `VocabularyList`, `VocabularyCard`, `StatusMessage`, `AudioPlayer`, `PronunciationPanel`, `GenerationHistory` |
+| `src/hooks/usePronunciation.ts` | One-at-a-time pronunciation requests with cancellation and stale-answer protection |
+| `src/audio/pronunciation.ts` | Safe pronunciation error messages and time formatting |
 | `src/forms/vocabularyForm.ts` | Form rules (mirroring Flask), request building and safe error messages |
-| `src/test/` | Test setup (blocks live HTTP) and test helpers |
+| `src/test/` | Test setup (blocks live HTTP, fakes Blob URLs and audio playback) and test helpers |
 
 ## Dependencies
 

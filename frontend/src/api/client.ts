@@ -1,9 +1,25 @@
-// The only module that talks to Flask. Reads use GET; creating a word uses POST.
-// Nothing here retries a request automatically.
+// The only module that talks to Flask. Reads use GET; creating a word and
+// generating a pronunciation use POST. Nothing here retries a request
+// automatically. AWS is never called from the browser: Flask calls Polly.
 
 import { ApiError } from './errors'
-import type { Lesson, VocabularyCreateRequest, VocabularyItem } from './types'
-import { parseLesson, parseList, parseVocabularyItem } from './validation'
+import type {
+  GeneratedAudio,
+  GenerateRequest,
+  GenerationHistoryItem,
+  GenerationStats,
+  Lesson,
+  VocabularyCreateRequest,
+  VocabularyItem,
+} from './types'
+import {
+  parseGeneratedAudio,
+  parseHistoryItem,
+  parseLesson,
+  parseList,
+  parseStats,
+  parseVocabularyItem,
+} from './validation'
 
 // Public, non-secret address of the local Flask API (decision D3).
 // Never put credentials here or in VITE_* variables: they end up in the browser.
@@ -116,4 +132,25 @@ export async function getVocabulary(
 export async function createVocabulary(request: VocabularyCreateRequest): Promise<VocabularyItem> {
   const body = await requestJson('/api/vocabulary', { method: 'POST', body: request })
   return parseVocabularyItem(body, 'created vocabulary item')
+}
+
+// Asks Flask to create a pronunciation with Amazon Polly. Each call can cost
+// money, so it is never retried automatically. Aborting the signal stops the
+// browser from waiting, but it cannot stop work Flask or AWS already started.
+export async function generateSpeech(
+  request: GenerateRequest,
+  signal: AbortSignal,
+): Promise<GeneratedAudio> {
+  const body = await requestJson('/api/generate', { method: 'POST', body: request, signal })
+  return parseGeneratedAudio(body)
+}
+
+export async function getHistory(signal: AbortSignal): Promise<GenerationHistoryItem[]> {
+  const body = await requestJson('/api/history', { method: 'GET', signal })
+  return parseList(body, parseHistoryItem, 'history')
+}
+
+export async function getStats(signal: AbortSignal): Promise<GenerationStats> {
+  const body = await requestJson('/api/stats', { method: 'GET', signal })
+  return parseStats(body)
 }

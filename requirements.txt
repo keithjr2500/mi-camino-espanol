@@ -3,3 +3,4 @@ Flask-Cors==6.0.5
 Flask-SQLAlchemy==3.1.1
 psycopg[binary]==3.3.9
 python-dotenv==1.2.4
+boto3==1.44.19

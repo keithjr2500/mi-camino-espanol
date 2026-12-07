@@ -44,3 +44,21 @@ export function deferred<T>() {
   })
   return { promise, resolve }
 }
+
+// Bytes of a pretend MP3 and the matching POST /api/generate response.
+export const FAKE_AUDIO = new Uint8Array([73, 68, 51, 4, 0, 1, 2, 3, 250, 255])
+
+export function audioBase64(bytes: Uint8Array = FAKE_AUDIO): string {
+  return btoa(String.fromCharCode(...bytes))
+}
+
+export function generatedAudioBody(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 7,
+    audioData: audioBase64(),
+    size: FAKE_AUDIO.length,
+    contentType: 'audio/mpeg',
+    voiceId: 'Lupe',
+    ...overrides,
+  }
+}

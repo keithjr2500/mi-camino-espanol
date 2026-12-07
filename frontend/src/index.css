@@ -113,3 +113,74 @@ body {
 .notice {
   color: #2f6b4f;
 }
+
+/* --- Pronunciation (Phase 4) --------------------------------------------- */
+.listen-button {
+  margin-top: 0.5rem;
+  font: inherit;
+  padding: 0.3rem 0.8rem;
+  cursor: pointer;
+}
+
+.listen-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.pronunciation-panel {
+  margin: 1rem 0;
+}
+
+.pronunciation-word {
+  font-weight: 600;
+}
+
+.audio-player {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.audio-player button {
+  font: inherit;
+  padding: 0.3rem 0.8rem;
+  cursor: pointer;
+}
+
+.audio-player progress {
+  flex: 1 1 10rem;
+}
+
+.audio-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.generation-stats {
+  display: flex;
+  gap: 2rem;
+  margin: 0.5rem 0 1rem;
+}
+
+.generation-stats dt {
+  font-size: 0.85rem;
+}
+
+.generation-stats dd {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 600;
+}
+
+.generation-history {
+  padding-left: 1.5rem;
+}
+
+.generation-history li {
+  margin-bottom: 0.3rem;
+}
+
+.history-meta {
+  font-size: 0.85rem;
+  opacity: 0.8;
+}

@@ -113,3 +113,39 @@ def check_test_database_url(url):
     )
     if not is_safe:
         raise RuntimeError(TEST_DATABASE_ERROR)
+
+
+# --- Amazon Polly pronunciation (Decision B; Phase 4 decisions D4/D5) ---------
+# Only non-secret settings live here. AWS credentials are NEVER configured in
+# this project: boto3 finds them through its standard credential provider
+# chain (for example AWS_PROFILE or temporary credentials in WSL).
+POLLY_REGION = "us-east-1"
+POLLY_ENGINE = "neural"
+POLLY_OUTPUT_FORMAT = "mp3"
+POLLY_TEXT_TYPE = "text"  # plain text only; SSML and lexicons are out of scope
+POLLY_AUDIO_CONTENT_TYPE = "audio/mpeg"
+POLLY_DEFAULT_VOICE = "Lupe"  # es-US neural voice verified in the Day 2 lab
+POLLY_ALLOWED_VOICES = ("Lupe",)
+POLLY_ALLOWED_ENGINES = ("neural",)
+
+# Per-attempt limits, not a guaranteed total deadline: with 2 attempts, each
+# with a 2 s connect and a 5 s read timeout (the read timeout applies to each
+# socket read, not the whole download), plus retry back-off, one request can
+# take noticeably longer than 7 seconds in the worst case.
+POLLY_CONNECT_TIMEOUT_SECONDS = 2
+POLLY_READ_TIMEOUT_SECONDS = 5
+POLLY_MAX_ATTEMPTS = 2  # total attempts, including the first one
+
+# Longest text that may be sent to Polly (counted in characters, like Python).
+MAX_SPEECH_TEXT_LENGTH = 120
+# Largest MP3 accepted from Polly. 120 characters of speech is far smaller
+# (a few tens of kilobytes), so hitting this means something is wrong.
+MAX_AUDIO_BYTES = 1_000_000
+# Largest request body POST /api/generate will read. A valid request is under
+# 1 KB even if every character is JSON-escaped. Other routes are unaffected.
+MAX_GENERATE_BODY_BYTES = 4096
+# PostgreSQL INTEGER maximum; larger ids cannot exist and would fail to bind.
+MAX_DATABASE_ID = 2_147_483_647
+
+# Number of records returned by GET /api/history (the challenge uses 20).
+HISTORY_LIMIT = 20

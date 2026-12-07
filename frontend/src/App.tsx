@@ -1,11 +1,14 @@
 import { useCallback, useState } from 'react'
-import { getLessons, getVocabulary } from './api/client'
+import { getHistory, getLessons, getStats, getVocabulary } from './api/client'
 import type { VocabularyItem } from './api/types'
+import { GenerationHistoryList, GenerationStatsView } from './components/GenerationHistory'
 import { LessonSelector } from './components/LessonSelector'
+import { PronunciationPanel } from './components/PronunciationPanel'
 import { StatusMessage } from './components/StatusMessage'
 import { VocabularyForm } from './components/VocabularyForm'
 import { VocabularyList } from './components/VocabularyList'
 import { useApiRequest } from './hooks/useApiRequest'
+import { usePronunciation } from './hooks/usePronunciation'
 
 function App() {
   // null means "All lessons".
@@ -23,6 +26,18 @@ function App() {
     [lessonId],
   )
   const vocabulary = useApiRequest(loadVocabulary)
+
+  // Pronunciation history and statistics load once, then refresh after each
+  // new pronunciation. If they fail, only their own section shows an error.
+  const history = useApiRequest(getHistory)
+  const stats = useApiRequest(getStats)
+  const { refresh: refreshHistory } = history
+  const { refresh: refreshStats } = stats
+  const handleGenerated = useCallback(() => {
+    refreshHistory()
+    refreshStats()
+  }, [refreshHistory, refreshStats])
+  const pronunciation = usePronunciation(handleGenerated)
 
   function handleCreated(word: VocabularyItem) {
     setLastCreated(word)
@@ -86,6 +101,10 @@ function App() {
         </section>
       )}
 
+      <section aria-label="Pronunciation" className="pronunciation-panel">
+        <PronunciationPanel state={pronunciation.state} />
+      </section>
+
       <section aria-label="Vocabulary">
         {vocabulary.state.status === 'loading' && (
           <StatusMessage kind="loading" message="Loading vocabulary..." />
@@ -101,8 +120,36 @@ function App() {
           <StatusMessage kind="empty" message="No vocabulary found for this selection." />
         )}
         {vocabulary.state.status === 'success' && vocabulary.state.data.length > 0 && (
-          <VocabularyList words={vocabulary.state.data} showLesson={lessonId === null} />
+          <VocabularyList
+            words={vocabulary.state.data}
+            showLesson={lessonId === null}
+            listen={{
+              onListen: (word) => void pronunciation.listen(word),
+              pending: pronunciation.pending,
+              activeWordId:
+                pronunciation.state.status === 'loading' ? pronunciation.state.word.id : null,
+            }}
+          />
         )}
+      </section>
+
+      <section aria-label="Pronunciation history">
+        <h2>Pronunciation history</h2>
+        {stats.state.status === 'loading' && (
+          <StatusMessage kind="loading" message="Loading statistics..." />
+        )}
+        {stats.state.status === 'error' && (
+          <StatusMessage kind="error" message={stats.state.error.message} onRetry={stats.retry} />
+        )}
+        {stats.state.status === 'success' && <GenerationStatsView stats={stats.state.data} />}
+
+        {history.state.status === 'loading' && (
+          <StatusMessage kind="loading" message="Loading history..." />
+        )}
+        {history.state.status === 'error' && (
+          <StatusMessage kind="error" message={history.state.error.message} onRetry={history.retry} />
+        )}
+        {history.state.status === 'success' && <GenerationHistoryList items={history.state.data} />}
       </section>
     </main>
   )

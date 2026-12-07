@@ -9,6 +9,13 @@ partial=True is used by PUT routes: only the fields that were sent are checked
 and updated.
 """
 
+from .config import (
+    MAX_DATABASE_ID,
+    MAX_SPEECH_TEXT_LENGTH,
+    POLLY_ALLOWED_ENGINES,
+    POLLY_ALLOWED_VOICES,
+    POLLY_DEFAULT_VOICE,
+)
 from .models import GENDERS, LEVELS, QUESTION_TYPES
 
 
@@ -133,3 +140,63 @@ def validate_question(data, partial=False):
     if errors:
         raise ValidationError(errors)
     return _clean(data, cleaned, partial)
+
+
+GENERATE_FIELDS = ("text", "vocabularyId", "voiceId", "engine")
+
+
+def validate_generate_request(data):
+    """Check a POST /api/generate body before anything touches AWS.
+
+    Exactly one of "text" (the Day 3 challenge contract) or "vocabularyId"
+    (pronounce a stored word) must be sent. "voiceId" and "engine" are optional
+    but, when sent, must be on the allowlists in config.py. Unknown fields are
+    rejected so a typo cannot silently fall back to a default.
+
+    Returns {"text": str | None, "vocabulary_id": int | None, "voice_id": str}.
+    """
+    errors = {}
+
+    for field in data:
+        if field not in GENERATE_FIELDS:
+            errors[field] = "Unknown field."
+
+    has_text = "text" in data
+    has_id = "vocabularyId" in data
+    text = None
+    vocabulary_id = None
+
+    if has_text and has_id:
+        errors["text"] = "Send either text or vocabularyId, not both."
+    elif not has_text and not has_id:
+        errors["text"] = "Send text or vocabularyId."
+    elif has_text:
+        value = data["text"]
+        if not isinstance(value, str):
+            errors["text"] = "Must be text."
+        else:
+            text = value.strip()
+            if not text:
+                errors["text"] = "Must not be empty."
+            elif len(text) > MAX_SPEECH_TEXT_LENGTH:
+                errors["text"] = f"Must be {MAX_SPEECH_TEXT_LENGTH} characters or fewer."
+    else:
+        value = data["vocabularyId"]
+        # bool is a subclass of int in Python, so True would otherwise pass as 1.
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_DATABASE_ID:
+            errors["vocabularyId"] = "Must be a whole number of 1 or more."
+        else:
+            vocabulary_id = value
+
+    voice_id = data.get("voiceId", POLLY_DEFAULT_VOICE)
+    if not isinstance(voice_id, str) or voice_id not in POLLY_ALLOWED_VOICES:
+        errors["voiceId"] = f"Must be one of: {', '.join(POLLY_ALLOWED_VOICES)}."
+
+    if "engine" in data and (
+        not isinstance(data["engine"], str) or data["engine"] not in POLLY_ALLOWED_ENGINES
+    ):
+        errors["engine"] = f"Must be one of: {', '.join(POLLY_ALLOWED_ENGINES)}."
+
+    if errors:
+        raise ValidationError(errors)
+    return {"text": text, "vocabulary_id": vocabulary_id, "voice_id": voice_id}
