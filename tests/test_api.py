@@ -2,9 +2,11 @@ import unittest
 from unittest.mock import patch
 
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
+from werkzeug.exceptions import BadRequest, Forbidden, MethodNotAllowed, NotFound
 
-from app import create_app
-from app.models import Attempt, Lesson, Question, Vocabulary, db
+from app import create_app, speech
+from app.api import UNEXPECTED_ERROR_MESSAGE
+from app.models import Attempt, AudioGeneration, Lesson, Question, Vocabulary, db
 from seed import seed_database
 
 
@@ -311,6 +313,125 @@ class ApiTestCase(unittest.TestCase):
         with patch("app.api.db.session.get", side_effect=OperationalError("connection", {}, Exception())):
             response = self.client.get(f"/api/lessons/{lesson_id}")
             self.assertEqual(response.status_code, 503)
+
+    # --- Unexpected (non-database, non-HTTP) errors in API routes ----------------
+
+    # A made-up "sensitive" message: it must never reach a response or a log.
+    SENSITIVE = "postgresql://student:hunter2@db/spanish_learning password=hunter2"
+
+    def get_lessons_with_unexpected_error(self, **headers):
+        """GET /api/lessons while Lesson.to_dict raises an unexpected error."""
+        self.add_lesson()
+        with patch("app.api.Lesson.to_dict", side_effect=RuntimeError(self.SENSITIVE)):
+            return self.client.get("/api/lessons", headers=headers)
+
+    def assert_fixed_json_500(self, response):
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.content_type, "application/json")
+        self.assertEqual(response.get_json(), {"error": UNEXPECTED_ERROR_MESSAGE})
+        self.assertNotIn("hunter2", response.get_data(as_text=True))
+
+    def assert_logs_are_sanitized(self, logs):
+        text = "\n".join(logs.output)
+        self.assertNotIn("hunter2", text)
+        self.assertNotIn("Traceback", text)
+        self.assertTrue(all(record.exc_info is None for record in logs.records))
+
+    def test_unexpected_error_returns_fixed_json_500_and_sanitized_log(self):
+        # The root logger captures every logger, including Flask's own.
+        with self.assertLogs(level="DEBUG") as logs:
+            response = self.get_lessons_with_unexpected_error()
+        self.assert_fixed_json_500(response)
+        self.assert_logs_are_sanitized(logs)
+        self.assertIn("Unexpected API error in GET api.list_lessons: RuntimeError", "\n".join(logs.output))
+
+    def test_unexpected_error_rolls_back_the_session(self):
+        with patch("app.api.db.session.rollback") as rollback, self.assertLogs(level="ERROR"):
+            response = self.get_lessons_with_unexpected_error()
+        self.assert_fixed_json_500(response)
+        rollback.assert_called_once_with()
+
+    def test_rollback_failure_is_handled_safely(self):
+        failing_rollback = patch(
+            "app.api.db.session.rollback", side_effect=RuntimeError("rollback " + self.SENSITIVE)
+        )
+        with failing_rollback as rollback, self.assertLogs(level="DEBUG") as logs:
+            response = self.get_lessons_with_unexpected_error()
+        rollback.assert_called_once_with()
+        self.assert_fixed_json_500(response)
+        self.assert_logs_are_sanitized(logs)
+        self.assertIn("Rollback after an unexpected API error failed: RuntimeError", "\n".join(logs.output))
+
+    def test_http_exceptions_keep_their_status_codes(self):
+        cases = [
+            (BadRequest(), 400),
+            (Forbidden(), 403),
+            (NotFound(), 404),
+            (MethodNotAllowed(valid_methods=["GET"]), 405),
+        ]
+        for exception, status in cases:
+            with self.subTest(status=status):
+                with patch("app.api.get_json_body", side_effect=exception), patch(
+                    "app.api.db.session.rollback"
+                ) as rollback:
+                    response = self.client.post("/api/lessons", json={})
+                self.assertEqual(response.status_code, status)
+                self.assertNotEqual(response.get_json(silent=True), {"error": UNEXPECTED_ERROR_MESSAGE})
+                rollback.assert_not_called()
+
+    def test_specific_handlers_still_win_over_the_unexpected_handler(self):
+        invalid = self.client.post("/api/vocabulary", json={})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(invalid.get_json()["error"], "Validation failed.")
+        self.assertIn("spanish", invalid.get_json()["details"])
+
+        missing = self.client.get("/api/vocabulary/999999")
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(missing.get_json(), {"error": "Vocabulary 999999 was not found."})
+
+        too_large = self.client.post(
+            "/api/generate", data="x" * 5000, content_type="application/json"
+        )
+        self.assertEqual(too_large.status_code, 413)
+        self.assertEqual(too_large.get_json(), {"error": "The request body is too large."})
+
+        with patch("app.api.db.session.commit", side_effect=SQLAlchemyError(self.SENSITIVE)):
+            database = self.client.post("/api/lessons", json={"title": "Broken", "level": "A1"})
+        self.assertEqual(database.status_code, 500)
+        self.assertIn("seed.py", database.get_json()["error"])  # the database message, not the fixed one
+
+        # Routing-level 404/405 never reach the blueprint: app-level JSON handlers answer.
+        self.assertEqual(self.client.get("/api/does-not-exist").get_json(), {"error": "Resource not found."})
+        self.assertEqual(self.client.post("/api/lessons/1").status_code, 405)
+
+    def test_unexpected_error_keeps_restricted_cors_headers(self):
+        self.add_lesson()
+        with patch("app.api.Lesson.to_dict", side_effect=RuntimeError(self.SENSITIVE)), self.assertLogs(
+            level="ERROR"
+        ):
+            approved = self.client.get("/api/lessons", headers={"Origin": "http://127.0.0.1:5173"})
+            other = self.client.get("/api/lessons", headers={"Origin": "http://evil.example"})
+        self.assert_fixed_json_500(approved)
+        self.assertEqual(approved.headers.get("Access-Control-Allow-Origin"), "http://127.0.0.1:5173")
+        self.assert_fixed_json_500(other)
+        self.assertNotIn("Access-Control-Allow-Origin", other.headers)
+
+    def test_unexpected_error_in_generate_creates_no_aws_client(self):
+        with patch("app.speech.boto3.client") as boto_client, patch(
+            "app.api.speech.synthesize_speech", side_effect=RuntimeError(self.SENSITIVE)
+        ), self.assertLogs(level="ERROR"):
+            response = self.client.post("/api/generate", json={"text": "hola"})
+        self.assert_fixed_json_500(response)
+        boto_client.assert_not_called()
+        self.assertIsNone(speech._client)
+        with self.app.app_context():
+            self.assertEqual(AudioGeneration.query.count(), 0)
+
+    def test_html_page_errors_are_not_handled_by_the_api_blueprint(self):
+        # Outside /api nothing changed: in testing the error still propagates.
+        with patch("app.pages.render_template", side_effect=RuntimeError("page failure")):
+            with self.assertRaises(RuntimeError):
+                self.client.get("/")
 
 
 class SeedTestCase(unittest.TestCase):

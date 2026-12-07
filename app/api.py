@@ -10,11 +10,11 @@ import base64
 import random
 from datetime import date
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from sqlalchemy import func
 from sqlalchemy import text as sql_text
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
-from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from . import speech
 from .config import (
@@ -78,6 +78,37 @@ def handle_database_error(error):
 @api_bp.errorhandler(RequestEntityTooLarge)
 def handle_body_too_large(error):
     return jsonify({"error": "The request body is too large."}), 413
+
+
+UNEXPECTED_ERROR_MESSAGE = "An unexpected server error occurred."
+
+
+@api_bp.errorhandler(Exception)
+def handle_unexpected_error(error):
+    """Last resort for API routes: a fixed JSON 500 instead of an HTML page.
+
+    Flask picks the most specific handler first, so the handlers above (and
+    the app-level 404/405 handlers) still win. Scope: only errors raised while
+    an /api route runs. URLs that match no route never reach this blueprint;
+    their 404/405 come from the app-level handlers in app/__init__.py.
+    Only the exception's class name is logged: its message or a traceback
+    could contain SQL parameters, database URLs or other private values.
+    """
+    if isinstance(error, HTTPException):
+        return error  # keep the original status code and response
+    try:
+        db.session.rollback()
+    except Exception as rollback_error:
+        current_app.logger.error(
+            "Rollback after an unexpected API error failed: %s", type(rollback_error).__name__
+        )
+    current_app.logger.error(
+        "Unexpected API error in %s %s: %s",
+        request.method,
+        request.endpoint,
+        type(error).__name__,
+    )
+    return jsonify({"error": UNEXPECTED_ERROR_MESSAGE}), 500
 
 
 def get_json_body():
