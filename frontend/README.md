@@ -1,11 +1,12 @@
 # Mi Camino Español — React frontend
 
 A React + TypeScript frontend built with Vite. It runs alongside the original
-Flask HTML interface and will use the same Flask JSON API (`/api/...`); it has
+Flask HTML interface and uses the same Flask JSON API (`/api/...`); it has
 no backend logic of its own.
 
-> **Status:** engineered scaffold. The page still shows the generated Vite demo.
-> Vocabulary display and lesson selection are the next step.
+> **Status:** read-only vocabulary display. The page lists vocabulary from the
+> Flask API and filters it by lesson. Creating vocabulary and pronunciation
+> (Amazon Polly) are later steps.
 
 ## Requirements
 
@@ -25,6 +26,7 @@ npm ci          # install the exact versions recorded in package-lock.json
 npm run dev     # dev server at http://127.0.0.1:5173
 npm run build   # type-check (tsc -b) and build into dist/
 npm run lint    # Oxlint
+npm test        # Vitest unit and component tests (no network, mock data only)
 npm run preview # serve dist/ locally
 ```
 
@@ -40,6 +42,30 @@ npm run preview # serve dist/ locally
 
 Open <http://127.0.0.1:5173> or <http://localhost:5173>. The Flask CORS
 configuration approves both origins.
+
+## Talking to Flask
+
+Start Flask first (`python run.py` in the project root, on `127.0.0.1:5000`).
+`src/api/client.ts` is the only module that calls the API. It:
+
+- sends `GET` requests only (`/api/lessons`, `/api/vocabulary`)
+- checks every response at runtime (`src/api/validation.ts`) and rejects the
+  whole response if any record does not match the expected shape
+- shows its own fixed error messages and never displays the server's error text
+- cancels a request when it is no longer needed (lesson changed, page closed)
+
+**Known limitation:** there is no request timeout yet. If Flask accepts the
+connection but never answers, the page keeps showing "Loading..." until you
+change lesson or reload.
+
+## Source layout
+
+| Path | Purpose |
+|---|---|
+| `src/api/` | API client, response types, runtime validation, error type |
+| `src/hooks/useApiRequest.ts` | Loading, success and error state, retry and cancellation |
+| `src/components/` | `LessonSelector`, `VocabularyList`, `VocabularyCard`, `StatusMessage` |
+| `src/test/` | Test setup (blocks live HTTP) and test helpers |
 
 ## Dependencies
 

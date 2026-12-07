@@ -1,0 +1,32 @@
+// Shapes of the JSON that Flask returns. They mirror app/models.py:
+// LEVELS, GENDERS, Lesson.to_dict() and Vocabulary.to_dict().
+// Field names stay snake_case so they match the JSON exactly.
+
+export const LEVELS = ['A1', 'A2'] as const
+export const GENDERS = ['masculine', 'feminine'] as const
+
+export type Level = (typeof LEVELS)[number]
+export type Gender = (typeof GENDERS)[number]
+
+// One item from GET /api/lessons
+export interface Lesson {
+  id: number
+  title: string
+  level: Level
+  description: string
+  position: number
+  vocabulary_count: number
+  question_count: number
+  created_at: string | null
+}
+
+// One item from GET /api/vocabulary
+export interface VocabularyItem {
+  id: number
+  lesson_id: number
+  lesson_title: string | null
+  spanish: string
+  english: string
+  gender: Gender | null
+  example: string | null
+}
