@@ -1,0 +1,14 @@
+# Build context for the Flask image (Dockerfile in this folder).
+# Allowlist: start by excluding everything, then add back only what the image
+# needs. Secrets (.env*), .venv, node_modules, frontend/, Git history,
+# documentation, tests and caches can never reach the build.
+*
+!requirements.txt
+!app/
+!seed.py
+!seed_data.py
+!create_audio_table.py
+
+# Never include caches, even inside allowed folders.
+**/__pycache__
+**/*.pyc

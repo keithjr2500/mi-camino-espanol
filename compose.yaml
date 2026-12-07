@@ -1,0 +1,140 @@
+# Mi Camino Español: isolated local Docker Compose stack.
+#
+#   browser ──> 127.0.0.1:8080 ──> web (Nginx: React files, /api/ proxy)
+#                                    │ network "frontend"
+#                                    ▼
+#                                   api (Gunicorn + Flask)
+#                                    │ network "backend" (internal, no internet)
+#                                    ▼
+#                                   db (PostgreSQL 18, volume "pgdata")
+#   seed: runs once before api starts, creating tables and loading the lessons.
+#
+# Only web is published, and only on the loopback address. api and db have no
+# host ports. Nothing here touches the WSL PostgreSQL database or its data.
+# Database settings come from .env.docker (Git-ignored; see .env.docker.example).
+
+name: mi-camino-espanol
+
+services:
+  db:
+    # PostgreSQL 18.7 on Alpine 3.24, pinned by tag and digest.
+    image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    env_file:
+      - path: .env.docker
+        required: true
+    volumes:
+      # PostgreSQL 18 images keep data in /var/lib/postgresql/18/docker
+      # (PGDATA) and declare /var/lib/postgresql as the volume, so the volume is
+      # mounted there, not at the older /var/lib/postgresql/data path.
+      - pgdata:/var/lib/postgresql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  seed:
+    # One-time job: python seed.py creates any missing tables (including
+    # audio_generations) and loads the 12 starter lessons only if the lessons
+    # table is empty, so running it again never duplicates data.
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mi-camino-espanol-api:local
+    command: ["python", "seed.py"]
+    env_file:
+      - path: .env.docker
+        required: true
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+  api:
+    image: mi-camino-espanol-api:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - path: .env.docker
+        required: true
+    environment:
+      # Amazon Polly is switched off in Docker: /api/generate answers 503
+      # before any AWS client is created, so no paid request is possible.
+      POLLY_SYNTHESIS_ENABLED: "false"
+      # Extra safety: no EC2 instance metadata lookup and no AWS config or
+      # credential files, so boto3 could not find credentials anyway.
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_CONFIG_FILE: /dev/null
+      AWS_SHARED_CREDENTIALS_FILE: /dev/null
+    depends_on:
+      db:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    networks:
+      - backend
+      - frontend
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/api/health', timeout=3).status == 200 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: mi-camino-espanol-web:local
+    ports:
+      # Loopback only: reachable from this machine, not from the network.
+      - "127.0.0.1:8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - frontend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+networks:
+  frontend: {}
+  backend:
+    # No route to the internet or the host network: only api, seed and db.
+    internal: true
+
+volumes:
+  pgdata: {}

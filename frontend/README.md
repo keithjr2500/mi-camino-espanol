@@ -9,9 +9,11 @@ no backend logic of its own.
 > pronunciations created by Amazon Polly through Flask, with a history and
 > statistics panel.
 >
-> **Verification status:** pronunciation is verified with automated tests that
-> use fake responses only. It has **not yet** been verified against real AWS
-> or with the `audio_generations` table in PostgreSQL (pending approval).
+> **Verification status:** automated tests use fake responses only (161
+> tests, no network). Pronunciation was also verified live against Amazon
+> Polly through Flask in the WSL setup (8 Lupe generations saved in
+> `audio_generations`). In the Docker stack Polly is disabled on purpose, so
+> Listen shows "temporarily unavailable" there.
 
 ## Requirements
 
@@ -49,6 +51,34 @@ Open <http://127.0.0.1:5173> or <http://localhost:5173>. The Flask CORS
 configuration approves both origins.
 
 ## Talking to Flask
+
+### API address (`VITE_API_BASE_URL`)
+
+`src/api/config.ts` decides where API calls go, from `VITE_API_BASE_URL` at
+build time:
+
+| Value | API calls go to | Used by |
+|---|---|---|
+| not set | `http://127.0.0.1:5000` | `npm run dev` (default, unchanged) |
+| empty (`""`) | `/api/...` on the same site | Docker image (Nginx proxies `/api/` to Flask) |
+| `http(s)://host[:port]` | that origin (trailing `/` removed) | any other build |
+
+Any other value (a path, a query string, another scheme) makes the app stop
+with a clear error instead of calling an unexpected address. It is only an
+address: never a secret. Network error messages name where the app tried to
+connect (`this site (/api)` in Docker).
+
+### Docker image
+
+`frontend/Dockerfile` is multi-stage. A pinned Node 22 stage runs `npm ci`
+and `npm run build` with `VITE_API_BASE_URL=""`; the final pinned Nginx stage
+contains only `dist/` and `nginx.conf` (`/api/` proxy, SPA fallback, security
+headers). `frontend/.dockerignore` is an allowlist, so `node_modules`, `dist`
+and `.env*` files never enter the build. Build and run it with the root
+`compose.yaml` (see the main README); the app is then at
+<http://127.0.0.1:8080>.
+
+### Development
 
 Start Flask first (`python run.py` in the project root, on `127.0.0.1:5000`).
 `src/api/client.ts` is the only module that calls the API. It:
@@ -101,7 +131,7 @@ disabled until you reload the page.
 
 | Path | Purpose |
 |---|---|
-| `src/api/` | API client, response types, runtime validation, error type |
+| `src/api/` | API client, API address (`config.ts`), response types, runtime validation, error type |
 | `src/hooks/useApiRequest.ts` | Loading, success and error state, retry and cancellation |
 | `src/components/` | `LessonSelector`, `VocabularyForm`, `VocabularyList`, `VocabularyCard`, `StatusMessage`, `AudioPlayer`, `PronunciationPanel`, `GenerationHistory` |
 | `src/hooks/usePronunciation.ts` | One-at-a-time pronunciation requests with cancellation and stale-answer protection |
@@ -121,5 +151,7 @@ Direct dependencies are pinned to exact versions in `package.json`, and
 - Never put AWS credentials, database credentials or any other secret in
   frontend code or in `VITE_*` variables. Vite copies `VITE_*` values into the
   JavaScript bundle that every browser downloads.
-- `.env` and `.env.*` files are ignored by Git (except `.env.example`), along with
-  `node_modules/` and `dist/`.
+- `.env` and `.env.*` files are ignored by Git (except `.env.example` and
+  `.env.docker.example`), along with `node_modules/` and `dist/`.
+- The built Docker image was scanned layer by layer: no credentials, no `.env`
+  files and no `node_modules`.

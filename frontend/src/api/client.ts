@@ -2,6 +2,7 @@
 // generating a pronunciation use POST. Nothing here retries a request
 // automatically. AWS is never called from the browser: Flask calls Polly.
 
+import { describeApiLocation, resolveApiBaseUrl } from './config'
 import { ApiError } from './errors'
 import type {
   GeneratedAudio,
@@ -21,9 +22,11 @@ import {
   parseVocabularyItem,
 } from './validation'
 
-// Public, non-secret address of the local Flask API (decision D3).
+// Public, non-secret address of the Flask API (decision D3, revisited for Docker).
+// Local development leaves VITE_API_BASE_URL unset: http://127.0.0.1:5000.
+// The Docker build sets it to '' so requests go to /api on the same origin.
 // Never put credentials here or in VITE_* variables: they end up in the browser.
-export const API_BASE_URL = 'http://127.0.0.1:5000'
+export const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
 
 // Messages for HTTP error statuses are written here, in the frontend.
 // The server's own error text is never shown, because an unexpected server
@@ -84,7 +87,7 @@ async function requestJson(path: string, { method, body, signal }: RequestOption
     if (signal?.aborted) throw error // cancelled on purpose: not a failure to show
     throw new ApiError(
       'network',
-      `Could not reach the API at ${API_BASE_URL}. Check that Flask is running, ` +
+      `Could not reach the API at ${describeApiLocation(API_BASE_URL)}. Check that Flask is running, ` +
         'that the network connection works, and that this page address is allowed by CORS.',
     )
   }

@@ -12,6 +12,7 @@ from datetime import date
 
 from flask import Blueprint, jsonify, request
 from sqlalchemy import func
+from sqlalchemy import text as sql_text
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from werkzeug.exceptions import RequestEntityTooLarge
 
@@ -103,6 +104,20 @@ def optional_int_arg(name):
         return int(value)
     except ValueError:
         raise ValidationError({name: "Must be a whole number."})
+
+
+# ---------------------------------------------------------------------------
+# Health check (used by Docker Compose)
+# ---------------------------------------------------------------------------
+
+@api_bp.get("/health")
+def health():
+    """200 when Flask can run a trivial query; 503 (shared handler) if the database is down.
+
+    It reveals nothing about the configuration: no versions, hosts or names.
+    """
+    db.session.execute(sql_text("SELECT 1"))
+    return jsonify({"status": "ok"})
 
 
 # ---------------------------------------------------------------------------

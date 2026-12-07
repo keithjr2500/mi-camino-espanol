@@ -36,12 +36,36 @@ CORS_APPROVED_METHODS = ("GET", "POST", "OPTIONS")
 CORS_APPROVED_HEADERS = ("Content-Type",)
 
 
+def env_flag(name, default):
+    """Read an on/off environment variable strictly.
+
+    Unset means `default`. Only true/false, 1/0, yes/no and on/off (any case)
+    are accepted; anything else stops the app at startup, so a typo can never
+    silently turn a safety switch the wrong way.
+    """
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized in ("1", "true", "yes", "on"):
+        return True
+    if normalized in ("0", "false", "no", "off"):
+        return False
+    raise RuntimeError(f"{name} must be true or false.")
+
+
 class Config:
     SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URL")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-only-not-secret")
     # Keep non-ASCII characters (like ñ and á) readable in JSON responses.
     JSON_AS_ASCII = False
+
+    # Amazon Polly on/off switch. On by default, so local WSL development keeps
+    # working. The Docker stack sets POLLY_SYNTHESIS_ENABLED=false: then
+    # /api/generate answers 503 before any AWS client is created, so no paid
+    # request is possible there, whatever credentials might be present.
+    POLLY_SYNTHESIS_ENABLED = env_flag("POLLY_SYNTHESIS_ENABLED", default=True)
 
     # Flask-Cors option names, so even a bare CORS(app) would stay restricted.
     CORS_RESOURCES = CORS_API_PATTERN

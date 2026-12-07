@@ -93,6 +93,12 @@ def _create_client():
     return boto3.client("polly", config=CLIENT_CONFIG)
 
 
+def synthesis_enabled():
+    """False when POLLY_SYNTHESIS_ENABLED turned synthesis off (for example in Docker)."""
+    # Outside an app context there is no configuration to read, so stay off.
+    return has_app_context() and bool(current_app.config.get("POLLY_SYNTHESIS_ENABLED", False))
+
+
 def get_polly_client():
     """Return the shared Polly client, creating it on first use."""
     global _client
@@ -114,6 +120,10 @@ def synthesize_speech(text, voice_id):
         raise ValueError("Voice is not on the allowlist.")
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_SPEECH_TEXT_LENGTH:
         raise ValueError("Text must be validated before synthesis.")
+    if not synthesis_enabled():
+        # Checked before the client exists: nothing below can reach AWS.
+        logger.warning("Polly synthesis is disabled by configuration.")
+        raise SpeechError(503, UNAVAILABLE_MESSAGE)
 
     try:
         response = get_polly_client().synthesize_speech(

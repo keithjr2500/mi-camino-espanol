@@ -1,0 +1,15 @@
+# Build context for the React + Nginx image (frontend/Dockerfile).
+# Allowlist: only the files needed to install and build. node_modules, dist,
+# .env files and editor or tool caches are never sent to Docker.
+*
+!package.json
+!package-lock.json
+!index.html
+!vite.config.ts
+!vitest.config.ts
+!tsconfig.json
+!tsconfig.app.json
+!tsconfig.node.json
+!public/
+!src/
+!nginx.conf
