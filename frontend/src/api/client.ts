@@ -1,7 +1,8 @@
-// The only module that talks to Flask. Every request is a GET.
+// The only module that talks to Flask. Reads use GET; creating a word uses POST.
+// Nothing here retries a request automatically.
 
 import { ApiError } from './errors'
-import type { Lesson, VocabularyItem } from './types'
+import type { Lesson, VocabularyCreateRequest, VocabularyItem } from './types'
 import { parseLesson, parseList, parseVocabularyItem } from './validation'
 
 // Public, non-secret address of the local Flask API (decision D3).
@@ -15,6 +16,9 @@ function messageForStatus(status: number): string {
   if (status === 404) {
     return 'The requested data was not found on the server.'
   }
+  if (status === 409) {
+    return 'The data conflicts with an existing record.'
+  }
   if (status === 503) {
     return 'The service is temporarily unavailable. Check that Flask and PostgreSQL are running.'
   }
@@ -24,20 +28,44 @@ function messageForStatus(status: number): string {
   return `The server did not accept the request (HTTP ${status}).`
 }
 
+// For a 400 response, Flask sends {"error": "...", "details": {"field": "message"}}.
+// Only the field NAMES are read. They are used to look up our own messages
+// and are never displayed, so server text cannot reach the page.
+async function readRejectedFields(response: Response): Promise<string[]> {
+  try {
+    const body: unknown = JSON.parse(await response.text())
+    const details =
+      typeof body === 'object' && body !== null ? (body as { details?: unknown }).details : null
+    if (typeof details !== 'object' || details === null || Array.isArray(details)) {
+      return []
+    }
+    return Object.keys(details)
+  } catch {
+    return []
+  }
+}
+
+interface RequestOptions {
+  method: 'GET' | 'POST'
+  body?: unknown // sent as JSON when present
+  signal?: AbortSignal
+}
+
 // Note: there is no request timeout yet. A server that accepts the connection
-// but never answers leaves the page loading until the user changes lesson or
-// reloads. A timeout (for example AbortSignal.timeout) is deferred.
-async function getJson(path: string, signal: AbortSignal): Promise<unknown> {
+// but never answers leaves the request pending. A timeout is deferred.
+async function requestJson(path: string, { method, body, signal }: RequestOptions): Promise<unknown> {
+  const init: RequestInit = { method, headers: { Accept: 'application/json' }, signal }
+  if (body !== undefined) {
+    init.headers = { Accept: 'application/json', 'Content-Type': 'application/json' }
+    init.body = JSON.stringify(body)
+  }
+
   // 1. Send the request. fetch() only rejects when no response arrives at all.
   let response: Response
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal,
-    })
+    response = await fetch(`${API_BASE_URL}${path}`, init)
   } catch (error) {
-    if (signal.aborted) throw error // cancelled on purpose: not a failure to show
+    if (signal?.aborted) throw error // cancelled on purpose: not a failure to show
     throw new ApiError(
       'network',
       `Could not reach the API at ${API_BASE_URL}. Check that Flask is running, ` +
@@ -47,7 +75,8 @@ async function getJson(path: string, signal: AbortSignal): Promise<unknown> {
 
   // 2. Error status (4xx or 5xx): use our own message, not the server's text.
   if (!response.ok) {
-    throw new ApiError('http', messageForStatus(response.status), response.status)
+    const rejectedFields = response.status === 400 ? await readRejectedFields(response) : []
+    throw new ApiError('http', messageForStatus(response.status), response.status, rejectedFields)
   }
 
   // 3. Read the whole body as text.
@@ -55,7 +84,7 @@ async function getJson(path: string, signal: AbortSignal): Promise<unknown> {
   try {
     text = await response.text()
   } catch (error) {
-    if (signal.aborted) throw error
+    if (signal?.aborted) throw error
     throw new ApiError('network', 'The connection to the API was interrupted.')
   }
 
@@ -68,7 +97,7 @@ async function getJson(path: string, signal: AbortSignal): Promise<unknown> {
 }
 
 export async function getLessons(signal: AbortSignal): Promise<Lesson[]> {
-  const body = await getJson('/api/lessons', signal)
+  const body = await requestJson('/api/lessons', { method: 'GET', signal })
   return parseList(body, parseLesson, 'lessons')
 }
 
@@ -77,6 +106,14 @@ export async function getVocabulary(
   signal: AbortSignal,
 ): Promise<VocabularyItem[]> {
   const path = lessonId === null ? '/api/vocabulary' : `/api/vocabulary?lesson_id=${lessonId}`
-  const body = await getJson(path, signal)
+  const body = await requestJson(path, { method: 'GET', signal })
   return parseList(body, parseVocabularyItem, 'vocabulary')
+}
+
+// Creates one word. Flask answers 201 with the saved record, which is checked
+// like any other response. A failed POST is never retried automatically,
+// because a retry could save the same word twice.
+export async function createVocabulary(request: VocabularyCreateRequest): Promise<VocabularyItem> {
+  const body = await requestJson('/api/vocabulary', { method: 'POST', body: request })
+  return parseVocabularyItem(body, 'created vocabulary item')
 }

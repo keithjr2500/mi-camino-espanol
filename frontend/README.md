@@ -4,9 +4,9 @@ A React + TypeScript frontend built with Vite. It runs alongside the original
 Flask HTML interface and uses the same Flask JSON API (`/api/...`); it has
 no backend logic of its own.
 
-> **Status:** read-only vocabulary display. The page lists vocabulary from the
-> Flask API and filters it by lesson. Creating vocabulary and pronunciation
-> (Amazon Polly) are later steps.
+> **Status:** lists vocabulary from the Flask API, filters it by lesson and
+> adds new words (saved in PostgreSQL through Flask). Pronunciation (Amazon
+> Polly) is a later step.
 
 ## Requirements
 
@@ -48,15 +48,25 @@ configuration approves both origins.
 Start Flask first (`python run.py` in the project root, on `127.0.0.1:5000`).
 `src/api/client.ts` is the only module that calls the API. It:
 
-- sends `GET` requests only (`/api/lessons`, `/api/vocabulary`)
+- reads with `GET` (`/api/lessons`, `/api/vocabulary`) and creates a word with
+  one `POST /api/vocabulary` (JSON body); a failed `POST` is never retried
+  automatically, because a retry could save the same word twice
 - checks every response at runtime (`src/api/validation.ts`) and rejects the
   whole response if any record does not match the expected shape
 - shows its own fixed error messages and never displays the server's error text
 - cancels a request when it is no longer needed (lesson changed, page closed)
 
+The "Add a word" form (`src/components/VocabularyForm.tsx`) checks the same
+rules as Flask before sending (`src/forms/vocabularyForm.ts`), blocks a second
+submit while one is pending, keeps your entries if saving fails, and refreshes
+the list without changing the lesson filter. If the new word belongs to a
+different lesson than the one shown, a message says so.
+
 **Known limitation:** there is no request timeout yet. If Flask accepts the
 connection but never answers, the page keeps showing "Loading..." until you
-change lesson or reload.
+change lesson or reload, and a pending save keeps the form disabled on
+"Saving..." until you reload (check the list afterwards: the word may have been
+saved).
 
 ## Source layout
 
@@ -64,7 +74,8 @@ change lesson or reload.
 |---|---|
 | `src/api/` | API client, response types, runtime validation, error type |
 | `src/hooks/useApiRequest.ts` | Loading, success and error state, retry and cancellation |
-| `src/components/` | `LessonSelector`, `VocabularyList`, `VocabularyCard`, `StatusMessage` |
+| `src/components/` | `LessonSelector`, `VocabularyForm`, `VocabularyList`, `VocabularyCard`, `StatusMessage` |
+| `src/forms/vocabularyForm.ts` | Form rules (mirroring Flask), request building and safe error messages |
 | `src/test/` | Test setup (blocks live HTTP) and test helpers |
 
 ## Dependencies

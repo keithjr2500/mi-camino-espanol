@@ -11,11 +11,21 @@ export type ApiErrorKind =
 export class ApiError extends Error {
   readonly kind: ApiErrorKind
   readonly status: number | null
+  // Names of the fields Flask rejected in a 400 response (for example "spanish").
+  // Only the names are kept, never the server's messages; the form looks up
+  // its own message for each known name and ignores unknown names.
+  readonly rejectedFields: readonly string[]
 
-  constructor(kind: ApiErrorKind, message: string, status: number | null = null) {
+  constructor(
+    kind: ApiErrorKind,
+    message: string,
+    status: number | null = null,
+    rejectedFields: readonly string[] = [],
+  ) {
     super(message)
     this.name = 'ApiError'
     this.kind = kind
     this.status = status
+    this.rejectedFields = rejectedFields
   }
 }

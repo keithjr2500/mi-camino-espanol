@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { jsonResponse, makeLesson, makeWord } from '../test/helpers'
-import { API_BASE_URL, getLessons, getVocabulary } from './client'
+import { API_BASE_URL, createVocabulary, getLessons, getVocabulary } from './client'
 import { ApiError, type ApiErrorKind } from './errors'
+import type { VocabularyCreateRequest } from './types'
 
 // Replaces the default (always failing) fetch with a fake for one test.
 function stubFetch(fake: (url: string, init?: RequestInit) => Promise<Response>) {
@@ -131,5 +132,80 @@ describe('getVocabulary', () => {
       `${API_BASE_URL}/api/vocabulary?lesson_id=3`,
       expect.objectContaining({ method: 'GET' }),
     )
+  })
+})
+
+describe('createVocabulary', () => {
+  const request: VocabularyCreateRequest = {
+    lesson_id: 2,
+    spanish: 'el año',
+    english: 'the year',
+    gender: 'masculine',
+    example: null,
+  }
+  const saved = makeWord({ id: 97, lesson_id: 2, lesson_title: 'Numbers', spanish: 'el año', english: 'the year', gender: 'masculine', example: null })
+
+  it('sends one POST with the exact JSON body and returns the validated record', async () => {
+    const fetchMock = stubFetch(async () => jsonResponse(saved, 201))
+
+    await expect(createVocabulary(request)).resolves.toEqual(saved)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledWith(`${API_BASE_URL}/api/vocabulary`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: '{"lesson_id":2,"spanish":"el año","english":"the year","gender":"masculine","example":null}',
+      signal: undefined,
+    })
+  })
+
+  it('rejects a 201 response whose record does not match the contract', async () => {
+    stubFetch(async () => jsonResponse({ ...saved, id: 'ninety-seven' }, 201))
+
+    await expectApiError(createVocabulary(request), 'invalid-response')
+  })
+
+  it('keeps only the names of fields Flask rejected, never its messages', async () => {
+    stubFetch(async () =>
+      jsonResponse(
+        { error: 'Validation failed.', details: { spanish: 'FAKE-SECRET-VALUE spanish is too long.' } },
+        400,
+      ),
+    )
+
+    const error = await expectApiError(createVocabulary(request), 'http')
+    expect(error.status).toBe(400)
+    expect(error.rejectedFields).toEqual(['spanish'])
+    expect(error.message).not.toContain('FAKE-SECRET-VALUE')
+  })
+
+  it.each([
+    ['a body that is not JSON', new Response('<h1>Bad Request</h1>', { status: 400 })],
+    ['details that are not an object', jsonResponse({ error: 'x', details: ['spanish'] }, 400)],
+  ])('treats %s as no field information', async (_label, response) => {
+    stubFetch(async () => response)
+
+    const error = await expectApiError(createVocabulary(request), 'http')
+    expect(error.rejectedFields).toEqual([])
+  })
+
+  it.each([
+    [404, 'The requested data was not found on the server.'],
+    [500, 'The server had a problem loading data. Please try again.'],
+    [503, 'The service is temporarily unavailable. Check that Flask and PostgreSQL are running.'],
+  ])('reports HTTP %i with a fixed message and does not retry', async (status, message) => {
+    const fetchMock = stubFetch(async () => jsonResponse({ error: 'internal detail' }, status))
+
+    const error = await expectApiError(createVocabulary(request), 'http')
+    expect(error.message).toBe(message)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a network failure once, without retrying', async () => {
+    const fetchMock = stubFetch(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+
+    await expectApiError(createVocabulary(request), 'network')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })

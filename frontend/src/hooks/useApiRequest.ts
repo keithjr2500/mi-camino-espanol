@@ -20,8 +20,11 @@ interface StoredResult<T> {
 // Runs `load` when the component appears and again whenever `load` changes.
 // `load` must be stable: a module function, or one wrapped in useCallback.
 export function useApiRequest<T>(load: (signal: AbortSignal) => Promise<T>) {
-  const [attempt, setAttempt] = useState(0)
+  // `attempt` counts reloads. `keepData` says whether the current data may stay
+  // on screen while the reload runs (true for refresh, false for retry).
+  const [reload, setReload] = useState({ attempt: 0, keepData: false })
   const [result, setResult] = useState<StoredResult<T> | null>(null)
+  const { attempt } = reload
 
   useEffect(() => {
     const controller = new AbortController()
@@ -49,13 +52,25 @@ export function useApiRequest<T>(load: (signal: AbortSignal) => Promise<T>) {
     return () => controller.abort()
   }, [load, attempt])
 
-  // Changing `attempt` re-runs the effect, which sends the request again.
-  const retry = useCallback(() => setAttempt((count) => count + 1), [])
+  // retry: load again and show "loading" meanwhile (used after an error).
+  const retry = useCallback(() => setReload((r) => ({ attempt: r.attempt + 1, keepData: false })), [])
+  // refresh: load again but keep showing the current data until the new data
+  // arrives (used after creating a word, so the page does not flash).
+  const refresh = useCallback(() => setReload((r) => ({ attempt: r.attempt + 1, keepData: true })), [])
 
-  // Loading is worked out during render: if the stored result belongs to an
-  // older request (a different lesson or an earlier attempt), we are loading.
+  // Worked out during render:
+  // - a result for this exact request is shown as it is;
+  // - during a refresh, the previous successful data for the SAME `load`
+  //   (same lesson) stays visible;
+  // - anything else (a different lesson, a retry) shows "loading".
   const isCurrent = result !== null && result.load === load && result.attempt === attempt
-  const state: RequestState<T> = isCurrent ? result.outcome : { status: 'loading' }
+  const canKeepData =
+    reload.keepData && result !== null && result.load === load && result.outcome.status === 'success'
 
-  return { state, retry }
+  let state: RequestState<T> = { status: 'loading' }
+  if (isCurrent || canKeepData) {
+    state = result.outcome
+  }
+
+  return { state, retry, refresh }
 }

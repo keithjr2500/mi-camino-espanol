@@ -30,3 +30,15 @@ export interface VocabularyItem {
   gender: Gender | null
   example: string | null
 }
+
+// Body of POST /api/vocabulary. Mirrors validate_vocabulary() in app/validation.py:
+// lesson_id is a whole number of 1 or more, spanish and english are required
+// text (120 characters at most), gender is one of GENDERS or null, and example
+// is optional text (500 characters at most) or null.
+export interface VocabularyCreateRequest {
+  lesson_id: number
+  spanish: string
+  english: string
+  gender: Gender | null
+  example: string | null
+}
