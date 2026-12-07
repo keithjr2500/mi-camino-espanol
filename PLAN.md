@@ -10,6 +10,8 @@
 
 **Application baseline commit:** 84821f1
 
+**Current verified commit (Week 3 Day 4 AM, December 7, 2026):** ac30b3d. Sections 1 to 21 are the original plan and are kept as written; where the implementation differs, a dated "Day 4 AM update" note points to Section 22, which describes the application as built.
+
 ## 1. Current System
 
 Mi Camino Español is a beginner A1–A2 Spanish learning application designed to help students learn Spanish vocabulary, practice grammar, complete daily tests and track their learning progress.
@@ -158,6 +160,8 @@ Reuse existing Flask API routes wherever possible.
 | POST | /api/vocabulary | Existing |
 | GET | /api/vocabulary/ID/audio | Proposed |
 
+> **Day 4 AM update:** the proposed `GET /api/vocabulary/ID/audio` route was not built. Pronunciation uses `POST /api/generate`, which returns Base64 MP3 inside JSON, plus `GET /api/history`, `GET /api/stats` and `GET /api/health`. The existing routes above are unchanged. See Section 22.2.
+
 ### Vocabulary Creation
 
 Required JSON fields:
@@ -252,6 +256,8 @@ Proposed endpoint:
 
 `GET /api/vocabulary/<int:word_id>/audio`
 
+> **Day 4 AM update:** superseded on Day 3. The Day 3 "Full-Stack Voice Generator" challenge required `POST /api/generate` with a JSON response containing Base64 `audioData`, so the app implements that contract instead. The responsibilities below still apply. The 200 response is `application/json` (not `audio/mpeg`); React checks its `contentType` field, Base64 and size before playback. See Section 22.2.
+
 ### Responsibilities
 
 - Retrieve an existing vocabulary record.
@@ -286,6 +292,8 @@ POST /api/pronounce accepting arbitrary text.
 ### Reason
 
 The vocabulary-specific endpoint is sufficient for the initial MVP and limits pronunciation to stored vocabulary.
+
+> **Day 4 AM update:** this decision was partly reversed. `POST /api/generate` accepts bounded free text (`text`, 1 to 120 characters) because the Day 3 challenge contract requires it, and also `vocabularyId`, which keeps this section's intent: Flask reads the stored word from PostgreSQL. The React app sends only `vocabularyId`. See Section 22.2.
 
 Repeated requests can still create AWS charges and require safeguards.
 
@@ -511,6 +519,8 @@ Refer to Section 21, L1, for the CORS configuration requirements.
 - React vocabulary components
 - React API helper
 
+> **Day 4 AM update:** the frontend uses TypeScript, so the actual files are `frontend/vite.config.ts`, `frontend/src/App.tsx`, `frontend/src/main.tsx`, `frontend/src/components/*.tsx` and the API helper `frontend/src/api/client.ts`. Pronunciation tests are in `tests/test_speech.py` (not `tests/test_pronunciation.py`). Files added later are listed in Section 22.5.
+
 ### Existing Files Requiring Minimal Changes
 
 - requirements.txt
@@ -558,6 +568,8 @@ Refer to Section 21, L1, for the CORS configuration requirements.
 ### Automated Testing
 
 Preserve the existing baseline of 24 passing tests.
+
+> **Day 4 AM update:** the 24-test baseline was preserved and has since grown. Milestones are in Section 22.6; the current result is 95 backend + 173 frontend = 268 tests.
 
 Add tests for:
 
@@ -918,6 +930,8 @@ React must preserve entered values and display field-level validation errors whe
 - 24 passing automated tests.
 - No broken Python requirements.
 
+> **Day 4 AM update:** these are the Day 1 baseline figures, kept as history. Current figures are in Section 22.6.
+
 Historical test execution times remain recorded in NOTES.md.
 
 ### L4 – Documentation Refinement
@@ -938,6 +952,8 @@ Escaped Unicode remains valid JSON.
 
 This cleanup is deferred because it is not required for the MVP.
 
+> **Day 4 AM update: resolved** in commit 35757d0. Flask 3.1.3 contains no reference to `JSON_AS_ASCII`, and its JSON provider defaulted to `ensure_ascii = True`, so `ñ` was sent as `\u00f1`. The setting was removed and `app.json.ensure_ascii = False` is set in `create_app()`. Verified by `test_json_responses_keep_spanish_characters_as_utf8`, which failed against the original configuration.
+
 ### Review Exit Criteria
 
 - Every supervisor finding has a documented engineering decision.
@@ -946,3 +962,221 @@ This cleanup is deferred because it is not required for the MVP.
 - Day 3 implementation begins with database safety verification.
 - Existing application source code remains unchanged during Day 1 planning.
 - The developer understands and approves the revised implementation plan.
+
+## 22. Implementation Alignment – Week 3 Day 4 AM (As Built)
+
+Date: December 7, 2026. Verified at commit ac30b3d.
+
+This section records how the application was actually built and why it differs from Sections 1 to 21. Those sections are kept as the original plan.
+
+### 22.1 Justified Deviations from the Plan
+
+| Plan | As built | Reason |
+|---|---|---|
+| `GET /api/vocabulary/<id>/audio` returning `audio/mpeg` (Sections 7, 9, H1) | `POST /api/generate` returning JSON with Base64 `audioData` | Required by the Day 3 "Full-Stack Voice Generator" challenge contract |
+| Reject a POST endpoint that accepts arbitrary text (Section 9) | `text` (bounded) or `vocabularyId`; React sends only `vocabularyId` | The challenge contract sends `text`; `vocabularyId` keeps the original stored-word intent |
+| No generation history | `audio_generations` table, `GET /api/history`, `GET /api/stats` | Required by the Day 3 challenge |
+| No Docker for the main application (Section 5 lists cloud deployment as a non-goal) | Local, loopback-only Docker Compose stack | Day 3 containerization challenge; still not a cloud deployment |
+| `.jsx` / `.js` frontend files (Section 13) | TypeScript (`.tsx` / `.ts`) | Type checking with `tsc -b` in the build |
+| `JSON_AS_ASCII = False` (L5, deferred) | `app.json.ensure_ascii = False` | Resolved on Day 4 AM (Refactor 2) |
+
+### 22.2 Pronunciation API as Built
+
+`POST /api/generate` (`app/api.py`, `generate_speech()`):
+
+- Body: exactly one of `text` (1 to 120 characters after trimming) or `vocabularyId` (whole number from 1 to 2147483647). `voiceId` is optional and only `Lupe` is allowed; `engine` is optional and only `neural` is allowed. Unknown fields are rejected. Validation is in `validate_generate_request()` (`app/validation.py`).
+- Request bodies over 4096 bytes return 413 (this route only).
+- With `vocabularyId`, Flask reads the word from PostgreSQL (read only). A missing word returns 404 and Polly is not called.
+- Success (200, JSON): `{"id", "audioData" (Base64 MP3), "size", "contentType": "audio/mpeg", "voiceId"}`. React checks the Base64 text, the decoded size, the content type and the voice before playback (`parseGeneratedAudio()` in `frontend/src/api/validation.ts`).
+- Errors: 400 validation, 404 missing word, 413 body too large, 502 Polly could not create audio, 503 pronunciation temporarily unavailable (credentials, throttling, timeouts, or synthesis disabled by `POLLY_SYNTHESIS_ENABLED=false`).
+- Free text stays bounded (120 characters, one voice, neural engine). Residual risk: there is no authentication, so any local client that can reach Flask can request paid synthesis.
+
+Other endpoints added during implementation:
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/api/history` | The 20 most recent generations, newest first (text shortened to 50 characters) |
+| GET | `/api/stats` | `{"totalGenerations", "mostUsedVoice"}` |
+| GET | `/api/health` | `{"status": "ok"}` after `SELECT 1`; used by the Docker health check; 503 when the database is down |
+
+### 22.3 AudioGeneration Model
+
+`AudioGeneration` (`app/models.py`), table `audio_generations`:
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | Integer, primary key | |
+| `text_content` | Text | The text that was synthesized |
+| `voice_id` | String(50) | `Lupe` |
+| `audio_size` | Integer | Bytes of MP3 returned by Polly |
+| `created_at` | DateTime with time zone | UTC |
+
+- Standalone table with no foreign keys. Deleting a word does not delete its history.
+- Only metadata is stored; MP3 bytes are never saved.
+- A row is inserted only after Polly succeeds. If that insert fails, the request fails, but Polly may already have charged for the synthesis.
+- Created by `python seed.py` (missing tables only) or `python create_audio_table.py --apply`.
+
+### 22.4 Docker Compose Architecture (Local Only)
+
+Documented in README.md ("Docker Compose"). Summary:
+
+- `web`: Nginx serves the built React app and proxies `/api/` to `api:5000`. It is published only on `127.0.0.1:8080`.
+- `api`: Gunicorn with 2 workers and Flask. It runs as a non-root user with a read-only filesystem and has no published port.
+- `seed`: runs `python seed.py` once before `api` starts.
+- `db`: PostgreSQL 18, data in the named volume `pgdata`, no published port.
+- The `backend` network is internal (no internet route). Polly is disabled in Docker (`POLLY_SYNTHESIS_ENABLED=false`).
+- The Docker database is separate from the WSL `spanish_learning` database.
+- No Docker images or resources were rebuilt or changed during Day 4 AM, so the images still contain the pre-Day-4 code. Rebuilding (`docker compose build`) only creates new images: the running `api` and `web` containers keep the old code until they are recreated, for example with `docker compose up -d --force-recreate --wait` (data in `pgdata` is kept).
+
+### 22.5 Actual File Inventory (Changes from Section 13)
+
+- Backend: `app/speech.py`, `create_audio_table.py`, `tests/test_cors.py`, `tests/test_speech.py`, `tests/test_database_safety.py`, `tests/test_docker_support.py`.
+- Frontend: `frontend/vite.config.ts`, `frontend/vitest.config.ts`, `frontend/src/main.tsx`, `frontend/src/App.tsx`, `frontend/src/api/` (`client.ts`, `config.ts`, `errors.ts`, `types.ts`, `validation.ts`), `frontend/src/hooks/` (`useApiRequest.ts`, `usePronunciation.ts`), `frontend/src/components/*.tsx`, `frontend/src/forms/vocabularyForm.ts`, `frontend/src/audio/pronunciation.ts`.
+- Docker: `Dockerfile`, `.dockerignore`, `frontend/Dockerfile`, `frontend/.dockerignore`, `frontend/nginx.conf`, `compose.yaml`, `.env.docker.example`.
+
+### 22.6 Test Milestones
+
+| Milestone | Commit | Backend | Frontend | Total |
+|---|---|---|---|---|
+| Week 3 Day 1 baseline | 84821f1 | 24 | – | 24 |
+| Day 3 complete (Docker packaging) | 21beca4 | 86 | 161 | 247 |
+| Day 4 AM Refactor 1 | f59913e | 94 | 161 | 255 |
+| Day 4 AM Refactor 2 | 35757d0 | 95 | 161 | 256 |
+| Day 4 AM Refactor 3 (current) | ac30b3d | 95 | 173 | **268** |
+
+At ac30b3d, `npm run build` (`tsc -b` and `vite build`), `npm run lint` (oxlint) and `pip check` also pass.
+
+### 22.7 Day 4 AM Refactors
+
+Each refactor was approved, implemented, verified and committed on its own.
+
+**Refactor 1 – JSON body for unexpected API errors (f59913e).**
+
+- Problem: an unexpected exception in an `/api` route returned Flask's HTML 500 page.
+- Change: `handle_unexpected_error()`, a handler on the API blueprint only, in `app/api.py`. It:
+  - leaves the existing validation, integrity, operational, database and request-size handlers in charge;
+  - keeps the status of any HTTP error;
+  - rolls back the session, and logs only the class name if the rollback itself fails;
+  - returns HTTP 500 with the fixed body `{"error": "An unexpected server error occurred."}`.
+- Logging: one line with the method, route name and exception class name. It never logs the exception message or a traceback, because they could contain SQL parameters or a database URL.
+- Scope: URLs that match no route never reach it; their JSON 404/405 come from the app-level handlers in `app/__init__.py`. HTML pages are unchanged.
+- Evidence: 8 new tests; the 5 that cover the new behaviour failed without the handler.
+
+**Refactor 2 – UTF-8 JSON (35757d0).**
+
+- Removed the ineffective `JSON_AS_ASCII` setting and set `app.json.ensure_ascii = False` in `create_app()`.
+- Response structures and parsed values are unchanged; raw bytes now contain `año` instead of `a\u00f1o`.
+- Evidence: 1 new test, which failed against the original configuration.
+
+**Refactor 3 – 30-second frontend request timeout (ac30b3d).**
+
+- Change: `requestJson()` in `frontend/src/api/client.ts` wraps the original request steps, which moved unchanged into `sendRequest()`.
+- It uses one internal `AbortController`:
+  - the caller's signal is forwarded to it;
+  - a timer aborts it after `REQUEST_TIMEOUT_MS` (30 000 ms);
+  - the same signal covers both `fetch()` and reading the response body.
+- An already-aborted caller signal sends nothing.
+- A caller cancellation (lesson changed, page closed) is passed through silently.
+- A timeout becomes a `network` `ApiError` ("did not respond within 30 seconds, so the browser stopped waiting"). That keeps the existing warnings that a timed-out POST "may already have been saved" or "may still have been created" on the server.
+- The timer and the abort listener are removed after every outcome. There are no automatic retries.
+- The 30 seconds is a browser waiting policy, not a limit on Flask, Polly, Gunicorn or Nginx. A timeout does not stop work on the server.
+- Evidence: 12 new tests; 11 of the new and updated tests failed against the original `client.ts`. The existing lesson-switching tests pass unchanged.
+
+### 22.8 Request-Response Traces (Verified at ac30b3d)
+
+Line numbers refer to commit ac30b3d.
+
+**Shared request path (`frontend/src/api/client.ts`):**
+
+1. `requestJson()` (line 86): `signal?.throwIfAborted()` (87); start the 30-second timer (91); forward a caller abort (96); call `sendRequest()` (99).
+2. `sendRequest()` (116): `fetch` (131); for an error status, use fixed messages (a 400 reads only field names, 143); `response.text()` (150); `JSON.parse` (158).
+3. Back in `requestJson()`: convert a timeout to an `ApiError` (101); in `finally`, clear the timer and remove the listener (111–112).
+
+**WSL compared with Docker:**
+
+- WSL: the page at `127.0.0.1:5173` calls Flask at `http://127.0.0.1:5000`, cross-origin. Flask-CORS allows only the two Vite origins (`app/config.py:34`, `init_cors()` in `app/__init__.py:55`). JSON POST requests are preceded by an OPTIONS preflight.
+- Docker: the page calls same-origin `/api/...` at `127.0.0.1:8080`. Nginx `location /api/` (`frontend/nginx.conf:23`) proxies to Gunicorn (line 30: `proxy_read_timeout 30s` is a read inactivity timeout: Nginx gives up when Gunicorn sends nothing for 30 seconds between two reads. It is not an absolute deadline for the whole request.) There is no CORS and no preflight.
+
+**A. Selecting a lesson**
+
+1. Start: the `<select>` `onChange` in `LessonSelector.tsx:37` calls `setLessonId` (`App.tsx:84`).
+2. Helper: the new `lessonId` gives `loadVocabulary` (`App.tsx:24`) a new identity. The effect in `useApiRequest()` (`hooks/useApiRequest.ts:29`) aborts the previous request in its cleanup (52) and calls `getVocabulary()` (`client.ts:169`), which builds `/api/vocabulary?lesson_id=N` (173) and calls `requestJson()` with a GET.
+3. Flask: `list_vocabulary()` (`app/api.py:221`); `optional_int_arg()` (129) reads `lesson_id`.
+4. PostgreSQL: read only. One `SELECT` filtered by lesson (227), then `Vocabulary.to_dict()` (`app/models.py:71`) lazily loads the lesson title.
+5. Polly: not involved.
+6. Back to React:
+   - 200 JSON goes through `parseList`/`parseVocabularyItem` (`client.ts:175`), then `setResult` (`useApiRequest.ts:45`, only if the request was not aborted, 44).
+   - `App` renders `VocabularyList` (`App.tsx:123`), or the empty message.
+   - The section shows "Loading vocabulary..." until then, because the `load` function changed.
+   - Failures:
+     - an aborted earlier request is ignored silently, so a stale response can never replace newer data;
+     - network, HTTP 503 (database down) and timeout errors show an error message with **Try again** (`retry`, `useApiRequest.ts:56`);
+     - in Docker, a stopped `api` gives a 502 from Nginx (generic server message).
+
+**B. Adding vocabulary**
+
+1. Start: the form submit calls `handleSubmit()` (`components/VocabularyForm.tsx:33`). A ref blocks a second submit (35), and `validateVocabularyForm()` runs (39); invalid fields show messages and send nothing.
+2. Helper: `createVocabulary()` (`client.ts:181`) calls `requestJson()` with a POST and a JSON body. There is no caller signal, so only the timeout can end it early.
+3. Flask: `create_vocabulary()` (`app/api.py:231`) runs `validate_vocabulary()` (`app/validation.py:102`) and `ensure_lesson_exists()` (`api.py:216`).
+4. PostgreSQL: `SELECT` the lesson (217); `INSERT` the word and `COMMIT` (236–237); reload the row for `to_dict()`. In Docker the row is written to the `pgdata` volume, not the WSL database.
+5. Polly: not involved.
+6. Back to React:
+   - 201 JSON goes through `parseVocabularyItem` (`client.ts:183`).
+   - The form clears the word fields but keeps the lesson (`VocabularyForm.tsx:53`), then calls `onCreated` (54).
+   - `handleCreated()` (`App.tsx:42`) sets the confirmation notice (51) and refreshes the list and lesson counts while keeping the current data on screen (46–47).
+   - `finally` unlocks the form (61).
+   - Failures (`describeSubmitError()` in `forms/vocabularyForm.ts`), all keeping the user's entries:
+     - a 400 marks the rejected fields with the app's own messages (121);
+     - a network error or a timeout adds "may already have been saved, so check the list before trying again" (136);
+     - there is no retry.
+
+**C. Clicking Listen**
+
+1. Start: `VocabularyCard.tsx:41` calls `onListen` (`App.tsx:127`), which calls `listen()` in `hooks/usePronunciation.ts:34`.
+   - Only one request may run at a time (36).
+   - The loading state (45) disables every Listen button (`VocabularyCard.tsx:39`).
+2. Helper: `generateSpeech()` (`usePronunciation.ts:47`, `client.ts:189`) calls `requestJson()` with a POST of `{"vocabularyId": id, "voiceId": "Lupe"}` and the hook's AbortController signal.
+3. Flask: `generate_speech()` (`app/api.py:498`). Body limit (501); `validate_generate_request()` (502).
+4. PostgreSQL:
+   - Before Polly: a read-only `SELECT` of the word (508); 404 if it is missing.
+   - After Polly succeeds: `INSERT` into `audio_generations` and `COMMIT` (524–526).
+   - After success, React also reads `GET /api/history` (539) and `GET /api/stats` (550).
+5. Polly: `speech.synthesize_speech()` (`app/speech.py:112`, called at `api.py:517`).
+   - WSL: `synthesis_enabled()` is true. A lazily created boto3 client (`get_polly_client()`, 102) calls `SynthesizeSpeech` (129) with bounded timeouts and retries. `_read_audio()` (156) reads at most 1 MB and closes the stream. This is a live, billable AWS call.
+   - Docker: `POLLY_SYNTHESIS_ENABLED=false`, so line 123 raises a 503 before any AWS client exists.
+6. Back to React:
+   - 200 JSON goes through `parseGeneratedAudio` (`client.ts:194`).
+   - The hook sets the `ready` state (52) and calls `onGenerated` (53), which refreshes history and stats (`App.tsx:36`).
+   - `PronunciationPanel` renders `AudioPlayer` (`PronunciationPanel.tsx:41`), which creates a Blob URL (`AudioPlayer.tsx:35`). The user presses **Play** (98); audio does not play automatically.
+   - Failures (`describePronunciationError()` in `audio/pronunciation.ts`), all ending with the Listen buttons enabled again and no retry:
+     - 404 (20), 503 (23) and 502 (26) show fixed messages;
+     - a network error or a timeout adds "The audio may still have been created on the server." (12).
+
+### 22.9 Verification Status
+
+**Automated (verified at ac30b3d):** 268 tests, `npm run build`, `npm run lint` and `pip check` pass. All tests use in-memory SQLite or fake `fetch` responses. No test reaches PostgreSQL, the network or AWS: real `fetch` calls and real Polly clients are blocked while testing.
+
+**Manual (recorded earlier):** live Polly pronunciation in WSL (8 Lupe generations saved) and the Docker stack checks are recorded in README.md (Phase 5).
+
+**Manual Day 4 AM checks: pending.** No manual result has been recorded for these yet:
+
+- the curl checks of a 400 validation response and a 404 missing word;
+- curl showing UTF-8 Spanish characters;
+- the browser timeout check using DevTools network throttling.
+
+They are not claimed as passed.
+
+### 22.10 Deferred Work
+
+| Item | Reason deferred |
+|---|---|
+| Rebuild Docker images and recreate the `api` and `web` containers with the Day 4 AM changes | Day 4 AM scope excluded Docker work |
+| HTTP 504 from Nginx (after 30 seconds without data from Gunicorn; `proxy_read_timeout` is an inactivity timeout, not a request deadline) shows the generic server message without the "may already have been saved / created" warning | Small UI change; not part of the approved timeout refactor |
+| History panel not refreshed after a timed-out pronunciation | A timed-out request has no result; reload shows the latest history |
+| HTTP errors raised inside routes without their own handler (for example 403) keep their status but return Werkzeug's HTML body; HTML page errors and, in Docker, Nginx-generated errors (502, 504, 413) are also not JSON | No route raises such errors today; HTML pages are outside the API; Nginx error pages are Docker configuration |
+| `SQLAlchemyError` handler does not log and its message always suggests running `seed.py` | Pre-existing; outside the approved refactors |
+| `run.py` starts Flask with `debug=True` | Loopback-only development server; the `FLASK_DEBUG` alternative was not chosen |
+| N+1 queries in `Lesson.to_dict()` (25 SQL statements for 12 lessons) | Negligible at this data size |
+| Unused `SECRET_KEY` default | The app uses no sessions |
+| Authentication, rate limiting and live Polly in Docker | Outside Week 3 scope; enabling Polly in Docker needs a least-privilege credential plan |
+| ECS, Docker Hub, EC2, Auto Scaling Groups and load balancers | Excluded from Day 4 AM by the instructor; Week 4 topics |

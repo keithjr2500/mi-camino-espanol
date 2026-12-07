@@ -104,7 +104,12 @@ The Vite dev server binds to `127.0.0.1` only and must use port 5173 (`strictPor
 
 ```bash
 python -m unittest discover tests -v
+cd frontend && npm test
 ```
+
+Current totals (after the Week 3 Day 4 AM refactors, commit `ac30b3d`):
+**95 backend + 173 frontend = 268 tests**. Earlier milestones are kept in
+`PLAN.md` section 22 and in the Phase 5 table below.
 
 The grading tests need no database or running server. Pronunciation tests
 (`tests/test_speech.py`) never call AWS: Polly is replaced by botocore stubs,
@@ -149,8 +154,17 @@ All API routes are prefixed with `/api` so they never collide with page URLs (fo
 | POST | `/api/generate` | Create a Spanish pronunciation with Amazon Polly (see below) | 200 |
 | GET | `/api/history` | 20 most recent pronunciations, newest first | 200 |
 | GET | `/api/stats` | `{"totalGenerations", "mostUsedVoice"}` | 200 |
+| GET | `/api/health` | `{"status": "ok"}` after `SELECT 1` (Docker health check); 503 if the database is down | 200 |
 
-Error responses are JSON: `{"error": "...", "details": {...}}`.
+Errors produced by the API's JSON error handlers use `{"error": "..."}`, plus
+`"details": {...}` for validation failures. Not every HTTP error is JSON:
+an HTTP error raised inside a route that has no JSON handler (for example a
+403) keeps its status but returns Werkzeug's HTML body, errors on the HTML
+pages are HTML, and in Docker errors produced by Nginx itself (for example
+502, 504, or 413 for bodies over 64 KB) are Nginx HTML pages. JSON is sent
+as UTF-8, so Spanish characters appear as `año`, not `a\u00f1o`
+(`app.json.ensure_ascii = False` in `create_app()`; Flask 3 ignores the old
+`JSON_AS_ASCII` setting).
 
 | Status | Meaning |
 |---|---|
@@ -159,9 +173,18 @@ Error responses are JSON: `{"error": "...", "details": {...}}`.
 | 405 | Method not allowed |
 | 409 | Conflict (e.g. duplicate lesson title) |
 | 413 | Request body too large (`/api/generate` only, limit 4 KB) |
-| 500 | Database error (e.g. tables not created yet) |
+| 500 | Database error (e.g. tables not created yet), or any other unexpected error in an `/api` route: fixed body `{"error": "An unexpected server error occurred."}` |
 | 502 | Amazon Polly could not create the audio (`/api/generate`) |
 | 503 | Database unavailable, or pronunciation temporarily unavailable (credentials, throttling, timeout) |
+
+Unexpected errors are handled by `handle_unexpected_error()` in `app/api.py`
+(the API blueprint only). It rolls back the database session (a failed
+rollback is logged by class name only), keeps the status code of any HTTP
+error, and logs one line with the method, route name and exception class
+name. It never logs the exception message or a traceback, because they could
+contain SQL parameters or a database URL. URLs that match no route never reach
+it: their JSON 404/405 come from the app-level handlers in `app/__init__.py`.
+HTML pages are not affected.
 
 ### Pronunciation (Amazon Polly)
 
@@ -431,6 +454,10 @@ docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
 
 ### Verification results (Phase 5)
 
+Historical record from commit `21beca4` (Day 3 Docker packaging). Test counts
+here are the Phase 5 numbers; see [Running the tests](#running-the-tests) for
+the current totals.
+
 | Check | Result |
 |---|---|
 | Backend tests (`python -m unittest discover tests`) | 86 passed |
@@ -521,4 +548,14 @@ counts were reported, never matched values.
   possible later hardening.
 - Base images are pinned and must be updated deliberately for security fixes.
 - No database backups for the `pgdata` volume yet.
-- The frontend still has no request timeout (see `frontend/README.md`).
+- The frontend stops waiting for a request after 30 seconds (added Week 3
+  Day 4 AM; see `frontend/README.md`). In Docker, Nginx's
+  `proxy_read_timeout 30s` is a read inactivity timeout (no data from
+  Gunicorn for 30 seconds between two reads), not an absolute request
+  deadline. If Nginx answers first with HTTP 504, the page shows the generic
+  server-error message without the "may already have been saved / created"
+  warning.
+- The Docker images have not been rebuilt since the Day 4 AM refactors.
+  Rebuilding (`docker compose build`) only creates new images: running
+  containers keep the old code until they are recreated, for example with
+  `docker compose up -d --force-recreate --wait` (data in `pgdata` is kept).

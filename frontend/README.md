@@ -9,8 +9,10 @@ no backend logic of its own.
 > pronunciations created by Amazon Polly through Flask, with a history and
 > statistics panel.
 >
-> **Verification status:** automated tests use fake responses only (161
-> tests, no network). Pronunciation was also verified live against Amazon
+> **Verification status:** automated tests use fake responses only (173
+> tests after Week 3 Day 4 AM, previously 161; no network). The request
+> timeout is covered by automated tests only; no manual browser check of it
+> has been recorded yet. Pronunciation was also verified live against Amazon
 > Polly through Flask in the WSL setup (8 Lupe generations saved in
 > `audio_generations`). In the Docker stack Polly is disabled on purpose, so
 > Listen shows "temporarily unavailable" there.
@@ -91,6 +93,8 @@ Start Flask first (`python run.py` in the project root, on `127.0.0.1:5000`).
   whole response if any record does not match the expected shape
 - shows its own fixed error messages and never displays the server's error text
 - cancels a request when it is no longer needed (lesson changed, page closed)
+- stops waiting for any request after 30 seconds (see
+  [Request timeout](#request-timeout))
 
 The "Add a word" form (`src/components/VocabularyForm.tsx`) checks the same
 rules as Flask before sending (`src/forms/vocabularyForm.ts`), blocks a second
@@ -120,12 +124,48 @@ and calls Amazon Polly; the browser never talks to AWS.
 - History and statistics refresh after each new pronunciation. If they fail,
   only their own section shows an error.
 
-**Known limitation:** there is no request timeout yet. If Flask accepts the
-connection but never answers, the page keeps showing "Loading..." until you
-change lesson or reload, and a pending save keeps the form disabled on
-"Saving..." until you reload (check the list afterwards: the word may have been
-saved). A pronunciation request that never answers keeps every Listen button
-disabled until you reload the page.
+### Request timeout
+
+Added on Week 3 Day 4 AM (commit `ac30b3d`). Before it, a Flask server that
+accepted the connection but never answered left the page on "Loading...", the
+form locked on "Saving..." and every Listen button disabled until a reload.
+
+`requestJson()` in `src/api/client.ts` now waits at most `REQUEST_TIMEOUT_MS`
+(30 000 ms) for each request, including reading the response body. The
+original request steps live unchanged in `sendRequest()`.
+
+- **Timeout:** after 30 seconds the request fails with a `network` error:
+  "The API at ... did not respond within 30 seconds, so the browser stopped
+  waiting." Loading sections show **Try again**, the form unlocks and keeps
+  your entries, and the Listen buttons are enabled again.
+- **Cancellation is not a timeout:** when the page cancels a request on purpose
+  (lesson changed, page closed), the abort is passed through silently and no
+  error is shown. A signal that is already aborted sends no request at all.
+- **Cleanup:** the timer and the abort listener are removed when a request ends
+  for any reason (success, error, cancellation or timeout).
+- **No automatic retries**, for GET or POST.
+- **Uncertain outcome:** a timeout only stops the browser waiting. Flask may
+  still finish the request, so a timed-out "Add word" may still have saved the
+  word, and a timed-out Listen may still have created paid Polly audio and a
+  history record. The messages say so: "The word may already have been saved,
+  so check the list before trying again" and "The audio may still have been
+  created on the server."
+- 30 seconds is a waiting policy for the page, not a proven upper bound on how
+  long Polly, Gunicorn or Nginx may take.
+
+**Known limitations:**
+
+- The timeout relies on the browser aborting `fetch()` and its body read when
+  the signal aborts, as browsers do. A fetch implementation that ignored its
+  signal could still hang.
+- In Docker, Nginx has `proxy_read_timeout 30s`. This is a read inactivity
+  timeout (no data from Gunicorn for 30 seconds between two reads), not an
+  absolute deadline for the request. If Nginx answers first, the page
+  receives an HTTP 504 and shows the generic
+  "server had a problem" message, which does **not** include the "may already
+  have been saved / created" warning.
+- After a timed-out pronunciation the history panel is not refreshed; reload
+  to see a generation that finished on the server.
 
 ## Source layout
 
