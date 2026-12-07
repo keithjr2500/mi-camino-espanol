@@ -1166,6 +1166,27 @@ Line numbers refer to commit ac30b3d.
 
 They are not claimed as passed.
 
+**Addendum (December 7, 2026, Day 4 PM): manual API results recorded at 22:56:55 UTC.** The statement above is kept as the record at the time it was written.
+
+- Who and where: the student ran the checks with `curl` against the local Flask development server (`127.0.0.1:5000`) and the WSL `spanish_learning` PostgreSQL database.
+- Source: the application source was unchanged since `ac30b3d`; commit `b19f6c9` changed documentation only.
+- No request changed data.
+
+| Check | Result | Status |
+|---|---|---|
+| `GET /api/health` | HTTP 200, `application/json`, `{"status":"ok"}` | Confirmed |
+| `GET /api/vocabulary/999999` | HTTP 404, `application/json`, `Vocabulary 999999 was not found.` | Confirmed |
+| `POST /api/vocabulary` with `{}` | HTTP 400, `application/json`, required-field errors for `english`, `lesson_id` and `spanish`; nothing saved | Confirmed |
+| `GET /api/vocabulary?lesson_id=1` | 9 records; `¡Hola! ¿Qué tal?`, `Buenos días, señora López.`, `mañana`, `Adiós` and `Sofía` displayed as readable characters | Confirmed as displayed; the stricter `\u00` escape count was not reported |
+
+Observation: the lesson 1 response included vocabulary record 98 (`barato` / `inexpensive`, gender `masculine`), which is not in the seed data. That shows the record exists. It does not show how or when it was created, and it is not attributed to a React demonstration.
+
+**Still pending** (not claimed as passed):
+
+- the browser timeout check with DevTools network throttling;
+- the React UI demonstration: read, one write, optional Listen;
+- the unknown-URL check, the escape count and the optional CORS preflight check.
+
 ### 22.10 Deferred Work
 
 | Item | Reason deferred |
