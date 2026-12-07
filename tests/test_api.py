@@ -433,6 +433,40 @@ class ApiTestCase(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.client.get("/")
 
+    # --- Spanish characters in JSON responses -------------------------------------
+
+    def test_json_responses_keep_spanish_characters_as_utf8(self):
+        lesson_id = self.add_lesson(title="Lección de español")
+        words = [("año", "year"), ("música", "music"), ("español", "Spanish")]
+        for spanish, english in words:
+            created = self.client.post(
+                "/api/vocabulary",
+                json={"lesson_id": lesson_id, "spanish": spanish, "english": english, "example": "¿Qué año es?"},
+            )
+            self.assertEqual(created.status_code, 201)
+            self.assertIn(spanish.encode("utf-8"), created.data)
+
+        response = self.client.get(f"/api/vocabulary?lesson_id={lesson_id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content_type, "application/json")
+
+        # Raw bytes: real UTF-8 characters, no \u escape sequences.
+        raw = response.data
+        for text in ("año", "música", "español", "Lección de español", "¿Qué año es?"):
+            self.assertIn(text.encode("utf-8"), raw)
+        self.assertNotIn(b"\\u00", raw)
+        raw.decode("utf-8")  # valid UTF-8 (raises otherwise)
+
+        # Parsed JSON: the same strings and structure as before the change.
+        body = response.get_json()
+        self.assertEqual([(w["spanish"], w["english"]) for w in body], words)
+        for word in body:
+            self.assertEqual(word["lesson_title"], "Lección de español")
+            self.assertEqual(word["example"], "¿Qué año es?")
+            self.assertEqual(
+                set(word), {"id", "lesson_id", "lesson_title", "spanish", "english", "gender", "example"}
+            )
+
 
 class SeedTestCase(unittest.TestCase):
     def setUp(self):

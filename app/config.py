@@ -58,8 +58,6 @@ class Config:
     SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URL")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-only-not-secret")
-    # Keep non-ASCII characters (like ñ and á) readable in JSON responses.
-    JSON_AS_ASCII = False
 
     # Amazon Polly on/off switch. On by default, so local WSL development keeps
     # working. The Docker stack sets POLLY_SYNTHESIS_ENABLED=false: then

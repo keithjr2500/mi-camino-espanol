@@ -16,6 +16,9 @@ from .models import db
 
 def create_app(config_overrides=None):
     app = Flask(__name__)
+    # Send ñ, á and ¿ as UTF-8 characters, not \u escapes. Flask 3 ignores the
+    # old JSON_AS_ASCII setting; its JSON provider reads this attribute instead.
+    app.json.ensure_ascii = False
     app.config.from_object(Config)
     if config_overrides:
         app.config.update(config_overrides)
