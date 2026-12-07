@@ -1,6 +1,6 @@
 # Mi Camino Español
 
-A beginner A1–A2 Spanish learning app with a **Flask JSON API**, a **PostgreSQL** database and a lightweight **HTML/CSS/vanilla JavaScript** frontend.
+A beginner A1–A2 Spanish learning app with a **Flask JSON API**, a **PostgreSQL** database and a lightweight **HTML/CSS/vanilla JavaScript** frontend. A separate **React + TypeScript (Vite)** frontend in `frontend/` is being added alongside it and uses the same Flask API.
 
 Learners can browse 12 lessons, study vocabulary flashcards, take a balanced daily 10-question test, review missed answers and track lesson accuracy against an 80% target. A **Manage** page shows full CRUD for lessons, vocabulary and questions.
 
@@ -11,6 +11,7 @@ Learners can browse 12 lessons, study vocabulary flashcards, take a balanced dai
 | Backend | Python 3, Flask, Flask-SQLAlchemy |
 | Database | PostgreSQL (database `spanish_learning`), Psycopg 3 driver |
 | Frontend | Jinja2 templates, CSS, vanilla JavaScript (Fetch API) |
+| React frontend | React 19, TypeScript 7, Vite 8 (`frontend/`, in progress) |
 | Tests | Python `unittest` (standard library) |
 
 ## Project structure
@@ -29,6 +30,7 @@ mi-camino-espanol/
 │   └── static/
 │       ├── css/styles.css # green / cream / neutral theme, responsive layout
 │       └── js/            # api.js (shared fetch helper) + one script per page
+├── frontend/              # React + TypeScript + Vite frontend (see frontend/README.md)
 ├── tests/test_grading.py  # unit tests for grading
 ├── seed.py                # creates tables and loads starter content
 ├── seed_data.py           # original A1–A2 lessons, vocabulary and questions
@@ -78,6 +80,18 @@ mi-camino-espanol/
    ```
 
    Open <http://127.0.0.1:5000>.
+
+## React frontend (optional, in progress)
+
+The React frontend runs as a second, separate dev server. The Flask HTML interface above keeps working unchanged.
+
+```bash
+cd frontend
+npm ci        # install the exact locked versions (Node ^20.19.0 or >=22.12.0)
+npm run dev   # http://127.0.0.1:5173
+```
+
+The Vite dev server binds to `127.0.0.1` only and must use port 5173 (`strictPort`), because Flask's restricted CORS configuration (`app/config.py`) approves only `http://localhost:5173` and `http://127.0.0.1:5173`. Never put credentials in frontend code or `VITE_*` variables. See [`frontend/README.md`](frontend/README.md) for details.
 
 ## Running the tests
 
@@ -172,4 +186,4 @@ Each answer is stored as its own row in `attempts`; progress is calculated from 
 
 ## Non-goals (current version)
 
-No React, authentication, multiple users, AI grading, speech recognition, Docker or cloud deployment.
+No authentication, multiple users, AI grading, speech recognition, Docker or cloud deployment. The React frontend does not replace the existing HTML pages.

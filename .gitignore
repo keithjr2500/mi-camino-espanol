@@ -2,8 +2,15 @@
 .venv/
 venv/
 
-# Secrets and local configuration
+# Secrets and local configuration (any directory, including frontend/)
 .env
+.env.*
+!.env.example
+
+# Node / Vite frontend (package-lock.json stays tracked)
+node_modules/
+dist/
+dist-ssr/
 
 # Python cache files
 __pycache__/
