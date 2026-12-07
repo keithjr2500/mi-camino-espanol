@@ -70,9 +70,55 @@ interface RequestOptions {
   signal?: AbortSignal
 }
 
-// Note: there is no request timeout yet. A server that accepts the connection
-// but never answers leaves the request pending. A timeout is deferred.
+// How long the browser waits for one request, including reading its body.
+// This is a waiting policy for the page, not a limit on the server: when it
+// runs out the browser stops waiting, but Flask (and Polly) may still finish
+// the work, save a word or create paid audio.
+export const REQUEST_TIMEOUT_MS = 30_000
+
+// Wraps sendRequest with the timeout. One internal AbortController ends the
+// request for either reason:
+// - the caller aborts `signal` (for example the user chose another lesson):
+//   the abort error is passed through unchanged and is never shown;
+// - the timer runs out: the request fails with a 'network' ApiError, so the
+//   existing "may already have been saved / created" warnings still apply.
+// The timer and the abort listener are always removed when the request ends.
 async function requestJson(path: string, { method, body, signal }: RequestOptions): Promise<unknown> {
+  signal?.throwIfAborted() // cancelled before it started: send nothing
+
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, REQUEST_TIMEOUT_MS)
+  const forwardAbort = () => controller.abort(signal?.reason)
+  signal?.addEventListener('abort', forwardAbort)
+
+  try {
+    return await sendRequest(path, method, body, controller.signal)
+  } catch (error) {
+    if (timedOut && !signal?.aborted) {
+      throw new ApiError(
+        'network',
+        `The API at ${describeApiLocation(API_BASE_URL)} did not respond within ` +
+          `${REQUEST_TIMEOUT_MS / 1000} seconds, so the browser stopped waiting. ` +
+          'Check that Flask is running and responding.',
+      )
+    }
+    throw error
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', forwardAbort)
+  }
+}
+
+async function sendRequest(
+  path: string,
+  method: RequestOptions['method'],
+  body: unknown,
+  signal: AbortSignal,
+): Promise<unknown> {
   const init: RequestInit = { method, headers: { Accept: 'application/json' }, signal }
   if (body !== undefined) {
     init.headers = { Accept: 'application/json', 'Content-Type': 'application/json' }
@@ -84,7 +130,7 @@ async function requestJson(path: string, { method, body, signal }: RequestOption
   try {
     response = await fetch(`${API_BASE_URL}${path}`, init)
   } catch (error) {
-    if (signal?.aborted) throw error // cancelled on purpose: not a failure to show
+    if (signal.aborted) throw error // cancelled or timed out: requestJson decides
     throw new ApiError(
       'network',
       `Could not reach the API at ${describeApiLocation(API_BASE_URL)}. Check that Flask is running, ` +
@@ -103,7 +149,7 @@ async function requestJson(path: string, { method, body, signal }: RequestOption
   try {
     text = await response.text()
   } catch (error) {
-    if (signal?.aborted) throw error
+    if (signal.aborted) throw error
     throw new ApiError('network', 'The connection to the API was interrupted.')
   }
 

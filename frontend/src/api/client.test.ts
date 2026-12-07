@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { jsonResponse, makeLesson, makeWord } from '../test/helpers'
-import { API_BASE_URL, createVocabulary, getLessons, getVocabulary } from './client'
+import { API_BASE_URL, REQUEST_TIMEOUT_MS, createVocabulary, getLessons, getVocabulary } from './client'
 import { ApiError, type ApiErrorKind } from './errors'
 import type { VocabularyCreateRequest } from './types'
 
@@ -154,7 +154,8 @@ describe('createVocabulary', () => {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: '{"lesson_id":2,"spanish":"el año","english":"the year","gender":"masculine","example":null}',
-      signal: undefined,
+      // The request's own timeout signal (there is no caller signal for a POST).
+      signal: expect.any(AbortSignal),
     })
   })
 
@@ -207,5 +208,190 @@ describe('createVocabulary', () => {
 
     await expectApiError(createVocabulary(request), 'network')
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+// --- Request timeout -----------------------------------------------------------
+
+// A fake fetch that never answers on its own but, like the real fetch(),
+// rejects with the signal's reason as soon as its signal is aborted.
+function stubStalledFetch() {
+  return stubFetch(
+    (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        const requestSignal = init?.signal
+        if (requestSignal?.aborted) {
+          reject(requestSignal.reason)
+          return
+        }
+        requestSignal?.addEventListener('abort', () => reject(requestSignal.reason), { once: true })
+      }),
+  )
+}
+
+// A fake fetch whose headers arrive at once but whose body never finishes.
+// Like a real browser, aborting the request's signal makes the body read fail.
+function stubStalledBodyFetch() {
+  return stubFetch(async (_url, init) => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(new TextEncoder().encode('[{"id": 1,'))
+        init?.signal?.addEventListener('abort', () => streamController.error(init.signal?.reason), {
+          once: true,
+        })
+      },
+    })
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'application/json' } })
+  })
+}
+
+// Records how a promise settles without awaiting it, so a test can check
+// "still pending" at 29.999 seconds and "failed" at 30 seconds.
+function track<T>(promise: Promise<T>) {
+  const outcome: { status: 'pending' | 'fulfilled' | 'rejected'; value?: T; reason?: unknown } = {
+    status: 'pending',
+  }
+  promise.then(
+    (value) => Object.assign(outcome, { status: 'fulfilled', value }),
+    (reason: unknown) => Object.assign(outcome, { status: 'rejected', reason }),
+  )
+  return outcome
+}
+
+// Wraps a caller's signal so the test can see which abort listeners were added and removed.
+function spyOnListeners(callerSignal: AbortSignal) {
+  const added = vi.spyOn(callerSignal, 'addEventListener')
+  const removed = vi.spyOn(callerSignal, 'removeEventListener')
+  return {
+    allRemoved: () =>
+      added.mock.calls.length > 0 &&
+      added.mock.calls.every(([type, listener]) =>
+        removed.mock.calls.some(([removedType, removedListener]) => removedType === type && removedListener === listener),
+      ),
+  }
+}
+
+const TIMEOUT_MESSAGE = /did not respond within 30 seconds, so the browser stopped waiting/
+
+describe('request timeout', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('is a 30-second browser waiting policy', () => {
+    expect(REQUEST_TIMEOUT_MS).toBe(30_000)
+  })
+
+  it('returns data that arrives before the deadline, then clears its timer and listener', async () => {
+    stubFetch(async () => jsonResponse([makeLesson()]))
+    const controller = new AbortController()
+    const listeners = spyOnListeners(controller.signal)
+
+    await expect(getLessons(controller.signal)).resolves.toEqual([makeLesson()])
+
+    expect(vi.getTimerCount()).toBe(0)
+    expect(listeners.allRemoved()).toBe(true)
+  })
+
+  it('fails with a clear network error when fetch stalls for 30 seconds', async () => {
+    const fetchMock = stubStalledFetch()
+    const controller = new AbortController()
+    const listeners = spyOnListeners(controller.signal)
+    const outcome = track(getLessons(controller.signal))
+
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1)
+    expect(outcome.status).toBe('pending')
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(outcome.status).toBe('rejected')
+    expect(outcome.reason).toBeInstanceOf(ApiError)
+    const error = outcome.reason as ApiError
+    expect(error.kind).toBe('network')
+    expect(error.status).toBeNull()
+    expect(error.message).toMatch(TIMEOUT_MESSAGE)
+    expect(error.message).toContain(API_BASE_URL)
+
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true) // the fetch was told to stop
+    expect(controller.signal.aborted).toBe(false) // the caller did not cancel anything
+    expect(fetchMock).toHaveBeenCalledTimes(1) // no automatic retry
+    expect(vi.getTimerCount()).toBe(0)
+    expect(listeners.allRemoved()).toBe(true)
+  })
+
+  it('also times out when the response body never finishes', async () => {
+    stubStalledBodyFetch()
+    const outcome = track(getLessons(signal()))
+
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1)
+    expect(outcome.status).toBe('pending')
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(outcome.status).toBe('rejected')
+    expect((outcome.reason as ApiError).kind).toBe('network')
+    expect((outcome.reason as ApiError).message).toMatch(TIMEOUT_MESSAGE)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('treats a caller cancellation before the deadline as cancellation, not a timeout', async () => {
+    const fetchMock = stubStalledFetch()
+    const controller = new AbortController()
+    const listeners = spyOnListeners(controller.signal)
+    const outcome = track(getLessons(controller.signal))
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    controller.abort()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(outcome.status).toBe('rejected')
+    expect(outcome.reason).not.toBeInstanceOf(ApiError)
+    expect(outcome.reason).toMatchObject({ name: 'AbortError' })
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    expect(vi.getTimerCount()).toBe(0) // the 30-second timer was cancelled too
+    expect(listeners.allRemoved()).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS) // nothing else happens later
+    expect(outcome.reason).toMatchObject({ name: 'AbortError' })
+  })
+
+  it('sends nothing when the caller signal was already aborted', async () => {
+    const fetchMock = stubStalledFetch()
+    const controller = new AbortController()
+    controller.abort()
+
+    await expect(getLessons(controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([
+    ['a network failure', 'network', async () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['an HTTP 500', 'http', async () => jsonResponse({ error: 'internal detail' }, 500)],
+  ] as const)('clears its timer and listener after %s, without retrying', async (_label, kind, fake) => {
+    const fetchMock = stubFetch(fake)
+    const controller = new AbortController()
+    const listeners = spyOnListeners(controller.signal)
+
+    const error = await expectApiError(getLessons(controller.signal), kind)
+    expect(error.message).not.toMatch(TIMEOUT_MESSAGE)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(listeners.allRemoved()).toBe(true)
+  })
+
+  it('times out a stalled POST once, without retrying it', async () => {
+    const fetchMock = stubStalledFetch()
+    const outcome = track(
+      createVocabulary({ lesson_id: 2, spanish: 'el año', english: 'the year', gender: null, example: null }),
+    )
+
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+
+    expect((outcome.reason as ApiError).kind).toBe('network')
+    expect((outcome.reason as ApiError).message).toMatch(TIMEOUT_MESSAGE)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

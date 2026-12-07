@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
-import { API_BASE_URL } from '../api/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { API_BASE_URL, REQUEST_TIMEOUT_MS } from '../api/client'
 import { deferred, jsonResponse, makeLesson, makeWord } from '../test/helpers'
 import { VocabularyForm } from './VocabularyForm'
 
@@ -164,5 +164,44 @@ describe('VocabularyForm', () => {
 
     expect(onCreated).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: 'Add word' }).matches(':disabled')).toBe(false)
+  })
+
+  describe('after the 30-second request timeout', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('unlocks the form, keeps the entries and warns that the word may be saved', async () => {
+      // Like the real fetch(): never answers, but rejects when its signal is aborted.
+      const fetchMock = vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+          }),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      const onCreated = renderForm()
+
+      fillValidForm()
+      submit()
+      expect(screen.getByRole('button', { name: 'Saving...' }).matches(':disabled')).toBe(true)
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+      })
+
+      const alert = screen.getByRole('alert')
+      expect(alert.textContent).toContain('did not respond within 30 seconds')
+      expect(alert.textContent).toContain('Your entries are still in the form.')
+      expect(alert.textContent).toContain('may already have been saved')
+      expect(screen.getByRole('button', { name: 'Add word' }).matches(':disabled')).toBe(false)
+      expect(input('Spanish word').value).toBe(' el año ')
+      expect(input('English translation').value).toBe('the year')
+      expect(onCreated).not.toHaveBeenCalled()
+      expect(fetchMock).toHaveBeenCalledTimes(1) // no automatic retry
+    })
   })
 })

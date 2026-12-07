@@ -4,7 +4,7 @@ import { API_BASE_URL, generateSpeech, getHistory, getStats } from './client'
 import { ApiError } from './errors'
 import { MAX_AUDIO_BYTES } from './types'
 import { decodeBase64, parseGeneratedAudio, parseHistoryItem, parseStats } from './validation'
-import { FAKE_AUDIO, audioBase64, generatedAudioBody, jsonResponse } from '../test/helpers'
+import { FAKE_AUDIO, audioBase64, deferred, generatedAudioBody, jsonResponse } from '../test/helpers'
 
 function stubFetch(fake: () => Promise<Response>) {
   const fetchMock = vi.fn((_url: string, _init?: RequestInit) => fake())
@@ -112,7 +112,23 @@ describe('generateSpeech', () => {
     expect(init?.method).toBe('POST')
     expect(init?.body).toBe('{"vocabularyId":5,"voiceId":"Lupe"}')
     expect(init?.headers).toEqual({ Accept: 'application/json', 'Content-Type': 'application/json' })
-    expect(init?.signal).toBe(controller.signal)
+    // fetch gets the request's own signal, which also carries the 30-second timeout.
+    expect(init?.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('passes a caller cancellation on to the fetch signal', async () => {
+    const pending = deferred<Response>()
+    const fetchMock = stubFetch(() => pending.promise)
+    const controller = new AbortController()
+
+    const request = generateSpeech({ vocabularyId: 5, voiceId: 'Lupe' }, controller.signal)
+    const fetchSignal = fetchMock.mock.calls[0][1]?.signal
+    expect(fetchSignal?.aborted).toBe(false)
+
+    controller.abort()
+    expect(fetchSignal?.aborted).toBe(true)
+    pending.resolve(jsonResponse(generatedAudioBody()))
+    await request.catch(() => undefined) // the fake ignores the signal; only the hand-off matters here
   })
 
   it.each([502, 503, 500])('reports HTTP %i once, without retrying', async (status) => {
